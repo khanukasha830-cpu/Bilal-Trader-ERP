@@ -252,16 +252,16 @@ export function coreRoutes(app) {
     const monthlyTable = html`<table class="table"><thead>${tableHead(['Month', ['Sales', 'num'], ['Cost', 'num'], ['Profit', 'num']])}</thead>
       <tbody>${monthlyRows.length ? monthlyRows.map((r) => html`<tr><td><b>${r.m}</b></td><td class="num mono">${money(r.sales)}</td><td class="num mono">${money(r.cost)}</td><td class="num mono" style="color:${r.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${money(r.profit)}</td></tr>`) : emptyRow(4, 'No data.')}</tbody></table>`;
 
-    const actions = `<form class="datepick" method="get" action="/">
+    const actions = `<a class="btn primary" href="/settlement/new">${iconSvg('plus')} New settlement</a>`;
+    const dateFilter = html`<form class="datepick" method="get" action="/" style="margin-bottom:16px">
       <input type="date" name="from" value="${from}" />
       <span class="sep">to</span>
       <input type="date" name="to" value="${to}" />
-      <button class="btn sm" type="submit">Apply</button>
+      <button class="btn primary sm" type="submit">Apply</button>
       <a class="btn sm" href="/?from=${today}&to=${today}">Today</a>
       <a class="btn sm" href="/?from=${shiftDate(today, -6)}&to=${today}">7 days</a>
-      <a class="btn sm" href="/?from=${firstOfMonth}&to=${today}">This month</a>
-    </form>
-    <a class="btn primary" href="/settlement/new">${iconSvg('plus')} New settlement</a>`;
+      <a class="btn sm" href="/?from=${firstOfMonth}&to=${today}">Month</a>
+    </form>`;
 
     return c.html(layout({
       user, active: '/', title: 'Distribution overview',
@@ -269,6 +269,7 @@ export function coreRoutes(app) {
       ok: c.req.query('ok'), err: c.req.query('err'),
       actions,
       children: html`
+        ${dateFilter}
         <div class="grid g4">
           ${stat("Sales in period", money(num(counter?.v) + num(spot?.v)), `Counter ${money(counter?.v)} · Spot ${money(spot?.v)}`, 'red')}
           ${stat('Cash in hand', money(cash?.v), 'Cash account balance', 'green')}

@@ -33,7 +33,7 @@ svg{flex:none}
 .breadcrumb{display:flex;align-items:center;gap:12px;font-size:13px;font-weight:600;color:var(--muted)}
 .breadcrumb svg,.breadcrumb .home svg{width:18px;height:18px}
 .breadcrumb span{color:var(--muted)}
-.top-actions,.topright{display:flex;align-items:center;gap:13px}
+.top-actions,.topright{display:flex;align-items:center;gap:13px;flex-wrap:wrap}
 .topsearch{position:relative;display:flex;align-items:center}
 .topsearch svg{position:absolute;left:11px;width:16px;height:16px;color:#94a3b8;pointer-events:none}
 .topsearch input{width:300px;max-width:32vw;height:38px;border:1px solid var(--line);border-radius:9px;background:#f8f9fb;padding:0 12px 0 34px;font-size:13px;color:var(--ink);outline:none;transition:border-color .15s,background .15s}
@@ -107,8 +107,9 @@ svg{flex:none}
 .datepill{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 12px;border:1px solid var(--line);background:#fff;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--ink)}
 .datepill svg{width:15px;height:15px;color:#64748b}
 .datepick{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.datepick input[type="date"]{height:36px;border:1px solid var(--line);border-radius:9px;padding:0 10px;font-size:12.5px;background:#fff;color:var(--ink)}
-.datepick .sep{font-size:12px;color:var(--muted);font-weight:600}
+.datepick input[type="date"]{height:34px;width:108px;border:1px solid var(--line);border-radius:9px;padding:0 6px;font-size:12px;background:#fff;color:var(--ink)}
+.datepick .btn,.datepick .btn.sm{height:34px;padding:0 10px;font-size:12px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.datepick .sep{font-size:12px;color:var(--muted);font-weight:600;line-height:36px}
 .field{display:flex;flex-direction:column;gap:4px;font-size:12px;min-width:0}
 .field>span{font-weight:600;color:#384356}
 .field input,.field select,.field textarea{border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;font-size:13px;font-family:inherit;background:#fff;color:var(--ink);width:100%}
@@ -426,7 +427,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=17" />
+<link rel="stylesheet" href="/styles.css?v=20" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>

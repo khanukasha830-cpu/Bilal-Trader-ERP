@@ -223,4 +223,14 @@ export function reportRoutes(app) {
       'Content-Disposition': `attachment; filename="${type}-${from}-to-${to}.csv"`,
     });
   });
+
+  // ---------- API: reports ----------
+  app.get('/api/reports', async (c) => {
+    const user = c.get('user');
+    const type = c.req.query('type') || 'summary';
+    const from = c.req.query('from') || shiftDate(todayPK(), -30);
+    const to = c.req.query('to') || todayPK();
+    const data = await reportData(c.env, type, from, to);
+    return c.json({ type, from, to, head: data.head, raw: data.raw });
+  });
 }

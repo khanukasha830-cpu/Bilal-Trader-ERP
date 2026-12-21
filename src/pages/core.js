@@ -370,4 +370,32 @@ export function coreRoutes(app) {
 
     return c.json({ from, to, counter, spot, cash, ar, stockVal, drafts: num(drafts?.n), unissued: num(unissued?.n), totalVans: num(totalVans?.n), dayTotals, toVans, recent, lowStock, topCustomers, monthlyRows });
   });
+
+  // ---------- API: search ----------
+  app.get('/api/search', async (c) => {
+    const user = c.get('user');
+    const term = String(c.req.query('q') || '').trim();
+    const like = `%${term}%`;
+    const products = term ? await q(c.env, `SELECT id, name, sku FROM products WHERE name LIKE ? OR sku LIKE ? ORDER BY name LIMIT 8`, like, like) : [];
+    const customers = term ? await q(c.env, `SELECT id, name, code, shop_name FROM customers WHERE name LIKE ? OR code LIKE ? OR shop_name LIKE ? OR phone LIKE ? ORDER BY name LIMIT 8`, like, like, like, like) : [];
+    const vans = term ? await q(c.env, `SELECT id, number, model FROM vans WHERE number LIKE ? OR model LIKE ? ORDER BY number LIMIT 8`, like, like) : [];
+    const salesmen = term ? await q(c.env, `SELECT id, name FROM salesmen WHERE name LIKE ? ORDER BY name LIMIT 8`, like) : [];
+    return c.json({ term, products, customers, vans, salesmen });
+  });
+
+  // ---------- API: alerts ----------
+  app.get('/api/alerts', async (c) => {
+    const user = c.get('user');
+    const today = todayPK();
+    const drafts = await q(c.env, `SELECT st.id, st.date, st.closing_balance, v.number, sm.name AS salesman FROM settlements st
+      LEFT JOIN vans v ON v.id=st.van_id LEFT JOIN salesmen sm ON sm.id=st.salesman_id WHERE st.status='draft' ORDER BY st.date DESC LIMIT 10`);
+    const unissued = await q(c.env, `SELECT v.id, v.number, v.model FROM vans v WHERE v.active=1
+      AND v.id NOT IN (SELECT van_id FROM issuances WHERE date=?) ORDER BY v.number`, today);
+    const lowStock = (await q(c.env, `SELECT p.id, p.name, p.sku, COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) qty
+      FROM products p WHERE p.active=1 ORDER BY qty ASC LIMIT 10`)).filter((x) => num(x.qty) < 100);
+    const overLimit = (await q(c.env, `SELECT cu.id, cu.name, cu.code, cu.credit_limit,
+        COALESCE((SELECT SUM(jl.debit-jl.credit) FROM journal_lines jl WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=cu.id),0) AS bal
+      FROM customers cu WHERE cu.active=1 AND cu.credit_limit > 0 ORDER BY bal DESC`)).filter((x) => num(x.bal) > num(x.credit_limit));
+    return c.json({ drafts, unissued, lowStock, overLimit });
+  });
 }

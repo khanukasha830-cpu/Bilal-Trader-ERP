@@ -8,6 +8,16 @@ const links = [
   { to: '/inventory', label: 'Inventory' },
   { to: '/customers', label: 'Customers' },
   { to: '/vans', label: 'Vans' },
+  { to: '/issuance', label: 'Issuance' },
+  { to: '/pos', label: 'POS' },
+  { to: '/spot-sales', label: 'Spot Sales' },
+  { to: '/settlement', label: 'Settlement' },
+  { to: '/recovery', label: 'Recovery' },
+  { to: '/accounts', label: 'Accounts' },
+  { to: '/reports', label: 'Reports' },
+  { to: '/admin', label: 'Admin' },
+  { to: '/search', label: 'Search' },
+  { to: '/alerts', label: 'Alerts' },
 ];
 
 export default function Layout({ children }) {
@@ -16,42 +26,51 @@ export default function Layout({ children }) {
   const [open, setOpen] = useState(false);
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', fontFamily: '"DM Sans",sans-serif' }}>
-      {/* mobile top bar */}
-      <div className="m-topbar" style={{ display: 'none', position: 'fixed', top: 0, left: 0, right: 0, height: 56, background: '#421421', color: '#fff', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', zIndex: 101 }}>
-        <button onClick={() => setOpen(!open)} style={{ background: 'transparent', border: 0, color: '#fff', fontSize: 24, cursor: 'pointer' }}>☰</button>
-        <span style={{ fontWeight: 700 }}>Bilal Trader</span>
+    <div className="app-shell">
+      <div className="m-topbar">
+        <button className="burger-btn" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
+        <span className="brand-text">Bilal Trader</span>
         <span />
       </div>
 
-      {open && <div onClick={() => setOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', zIndex: 99 }} />}
+      {open && <div className="backdrop" onClick={() => setOpen(false)} />}
 
-      <aside style={{
-        width: 220, background: '#421421', color: '#fff', padding: 16,
-        position: 'fixed', top: 0, bottom: 0, left: open ? 0 : undefined,
-        transform: window.innerWidth <= 900 ? (open ? 'translateX(0)' : 'translateX(-100%)') : 'none',
-        transition: 'transform .25s', zIndex: 100,
-      }}>
-        <div style={{ fontFamily: '"Playfair Display",serif', fontSize: 18, fontWeight: 700, marginBottom: 16 }}>Bilal Trader</div>
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <aside className={'sidebar ' + (open ? 'open' : '')}>
+        <div className="brand-text big">Bilal Trader</div>
+        <nav className="nav">
           {links.map((l) => (
-            <Link key={l.to} to={l.to} onClick={() => setOpen(false)} style={{ color: loc.pathname === l.to ? '#fff' : '#e7cbd3', textDecoration: 'none', padding: '8px 10px', borderRadius: 8, background: loc.pathname === l.to ? 'rgba(255,255,255,.12)' : 'transparent' }}>{l.label}</Link>
+            <Link key={l.to} to={l.to} onClick={() => setOpen(false)} className={'navlink ' + (loc.pathname === l.to ? 'active' : '')}>{l.label}</Link>
           ))}
         </nav>
-        <div style={{ position: 'absolute', bottom: 16, left: 16, right: 16, fontSize: 12, color: '#c99eaa' }}>
+        <div className="sidefoot">
           {user?.name}<br />{user?.role}
-          <button onClick={logout} style={{ marginTop: 8, width: '100%', padding: 6, borderRadius: 6, border: '1px solid #6a3a4a', background: 'transparent', color: '#fff', cursor: 'pointer' }}>Sign out</button>
+          <button onClick={logout} className="signout-btn">Sign out</button>
         </div>
       </aside>
 
-      <main style={{ flex: 1, background: '#fff9f6', marginLeft: window.innerWidth > 900 ? 220 : 0, padding: 0, minHeight: '100vh' }}>
-        <div style={{ padding: 0 }}>{children}</div>
-      </main>
+      <main className="main-content">{children}</main>
 
       <style>{`
+        .app-shell{display:flex;min-height:100vh;font-family:"DM Sans",sans-serif;}
+        .m-topbar{display:none;}
+        .sidebar{width:220px;background:#421421;color:#fff;padding:16px;position:fixed;top:0;bottom:0;left:0;overflow-y:auto;z-index:100;}
+        .brand-text.big{font-family:"Playfair Display",serif;font-size:18px;font-weight:700;margin-bottom:16px;color:#fff;}
+        .nav{display:flex;flex-direction:column;gap:4px;}
+        .navlink{color:#e7cbd3;text-decoration:none;padding:8px 10px;border-radius:8px;}
+        .navlink.active{color:#fff;background:rgba(255,255,255,.12);}
+        .navlink:hover{color:#fff;}
+        .sidefoot{position:absolute;bottom:16px;left:16px;right:16px;font-size:12px;color:#c99eaa;}
+        .signout-btn{margin-top:8px;width:100%;padding:6px;border-radius:6px;border:1px solid #6a3a4a;background:transparent;color:#fff;cursor:pointer;}
+        .main-content{flex:1;background:#fff9f6;margin-left:220px;min-height:100vh;}
+        .backdrop{display:none;}
         @media (max-width:900px){
-          .m-topbar{display:flex !important;}
-          main{margin-left:0 !important; padding-top:56px !important;}
+          .m-topbar{display:flex;position:fixed;top:0;left:0;right:0;height:56px;background:#421421;color:#fff;align-items:center;justify-content:space-between;padding:0 12px;z-index:101;}
+          .burger-btn{background:transparent;border:0;color:#fff;font-size:24px;cursor:pointer;}
+          .brand-text{font-weight:700;color:#fff;}
+          .sidebar{transform:translateX(-100%);transition:transform .25s;}
+          .sidebar.open{transform:translateX(0);}
+          .main-content{margin-left:0;padding-top:56px;}
+          .backdrop{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99;}
         }
       `}</style>
     </div>

@@ -294,4 +294,40 @@ export function financeRoutes(app) {
     await logAction(c.env, c.get('user').id, c.get('user').username, 'account.voucher', `${kind} ${money(amt)} voucher #${jid}`);
     return backWith(c, '/accounts?tab=vouchers', 'ok', `${kind === 'receipt' ? 'Receipt' : 'Payment'} voucher posted.`);
   });
+
+  // ---------- API: recovery ----------
+  app.get('/api/recovery', async (c) => {
+    const user = c.get('user');
+    const search = String(c.req.query('q') || '').trim();
+    const customers = await q(c.env, `SELECT cu.*, r.name AS route_name,
+        COALESCE((SELECT SUM(jl.debit-jl.credit) FROM journal_lines jl WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=cu.id),0) AS balance
+      FROM customers cu LEFT JOIN routes r ON r.id=cu.route_id
+      ${search ? 'WHERE cu.name LIKE ? OR cu.code LIKE ?' : ''} ORDER BY balance DESC`,
+      ...(search ? [`%${search}%`, `%${search}%`] : []));
+    const rows = [];
+    for (const cu of customers) {
+      const bal = num(cu.balance);
+      if (bal <= 0.009) continue;
+      const ag = await customerAging(c.env, cu.id);
+      rows.push({ ...cu, ag });
+    }
+    const total = r2(rows.reduce((t, r) => t + num(r.balance), 0));
+    const receipts = await q(c.env, `SELECT p.*, cu.name FROM payments p JOIN customers cu ON cu.id=p.customer_id ORDER BY p.id DESC LIMIT 12`);
+    return c.json({ rows, total, receipts });
+  });
+
+  // ---------- API: accounts ----------
+  app.get('/api/accounts', async (c) => {
+    const user = c.get('user');
+    const from = c.req.query('from') || '2000-01-01';
+    const to = c.req.query('to') || '2099-12-31';
+    const balances = await accountBalances(c.env, from, to);
+    const accounts = await q(c.env, 'SELECT * FROM accounts ORDER BY code');
+    const cashBal = r2(balances.filter((b) => b.code === '1000').reduce((t, b) => t + num(b.debit) - num(b.credit), 0));
+    const bankBal = r2(balances.filter((b) => b.code === '1010').reduce((t, b) => t + num(b.debit) - num(b.credit), 0));
+    const income = r2(balances.filter((b) => b.type === 'income').reduce((t, b) => t + num(b.credit) - num(b.debit), 0));
+    const expense = r2(balances.filter((b) => b.type === 'expense').reduce((t, b) => t + num(b.debit) - num(b.credit), 0));
+    const profit = r2(income - expense);
+    return c.json({ balances, accounts, cashBal, bankBal, income, expense, profit });
+  });
 }

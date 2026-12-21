@@ -487,6 +487,18 @@ export function settlementRoutes(app) {
       </div>`,
     }));
   });
+
+  // ---------- API: settlement list ----------
+  app.get('/api/settlement', async (c) => {
+    const user = c.get('user');
+    const from = c.req.query('from') || todayPK();
+    const to = c.req.query('to') || todayPK();
+    const list = await q(c.env, `SELECT st.*, v.number, s.name AS salesman, r.name AS route,
+        (SELECT COUNT(*) FROM settlement_credits x WHERE x.settlement_id=st.id) AS credit_parties
+      FROM settlements st LEFT JOIN vans v ON v.id=st.van_id LEFT JOIN salesmen s ON s.id=st.salesman_id
+      LEFT JOIN routes r ON r.id=st.route_id WHERE st.date BETWEEN ? AND ? ORDER BY st.date DESC, st.id DESC`, from, to);
+    return c.json({ from, to, settlements: list });
+  });
 }
 
 async function pendingVans(env, date) {

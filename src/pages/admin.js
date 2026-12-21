@@ -150,4 +150,21 @@ export function adminRoutes(app) {
       'Content-Disposition': `attachment; filename="bilal-trader-backup-${todayPK()}.json"`,
     });
   });
+
+  // ---------- API: admin ----------
+  app.get('/api/admin', async (c) => {
+    const user = c.get('user');
+    const users = await q(c.env, 'SELECT * FROM users ORDER BY id');
+    const drafts = await q(c.env, `SELECT st.*, v.number, sm.name AS salesman FROM settlements st
+      LEFT JOIN vans v ON v.id=st.van_id LEFT JOIN salesmen sm ON sm.id=st.salesman_id
+      WHERE st.status='draft' ORDER BY st.date DESC`);
+    const logs = await q(c.env, 'SELECT * FROM logs ORDER BY id DESC LIMIT 100');
+    const counts = {
+      sales: (await one(c.env, 'SELECT COUNT(*) n FROM sales'))?.n || 0,
+      settlements: (await one(c.env, 'SELECT COUNT(*) n FROM settlements'))?.n || 0,
+      customers: (await one(c.env, 'SELECT COUNT(*) n FROM customers'))?.n || 0,
+      logs: (await one(c.env, 'SELECT COUNT(*) n FROM logs'))?.n || 0,
+    };
+    return c.json({ users, drafts, logs, counts });
+  });
 }

@@ -476,4 +476,44 @@ export function operationRoutes(app) {
             <td class="num mono">${amount(d.remaining_qty)}</td><td class="num mono">${amount(d.sold_qty)}</td><td class="num mono">${money(d.sold_value)}</td></tr>`) : emptyRow(5)}</tbody></table>`, { tight: true })}`,
     }));
   });
+
+  // ---------- API: issuance ----------
+  app.get('/api/issuance', async (c) => {
+    const user = c.get('user');
+    const date = c.req.query('date') || todayPK();
+    const vans = await q(c.env, 'SELECT * FROM vans WHERE active = 1 ORDER BY number');
+    const selectedVan = num(c.req.query('van')) || vans[0]?.id || 0;
+    const asg = selectedVan ? await assignmentFor(c.env, date, selectedVan) : null;
+    const products = await q(c.env, `SELECT p.*, COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) AS wh
+      FROM products p WHERE p.active = 1 ORDER BY p.name`);
+    const list = await q(c.env, `SELECT i.*, v.number, s.name AS salesman, r.name AS route,
+        (SELECT COUNT(*) FROM issuance_items ii WHERE ii.issuance_id = i.id) AS lines,
+        (SELECT CASE WHEN EXISTS(SELECT 1 FROM settlements st WHERE st.issuance_id = i.id) THEN 1 ELSE 0 END) AS settled
+      FROM issuances i LEFT JOIN vans v ON v.id=i.van_id LEFT JOIN salesmen s ON s.id=i.salesman_id LEFT JOIN routes r ON r.id=i.route_id
+      WHERE i.date = ? ORDER BY v.number`, date);
+    return c.json({ date, vans, selectedVan, asg, products, list });
+  });
+
+  // ---------- API: pos ----------
+  app.get('/api/pos', async (c) => {
+    const user = c.get('user');
+    const customers = await q(c.env, `SELECT cu.id, cu.code, cu.name, cu.discount_pct, cu.credit_limit,
+        COALESCE((SELECT SUM(debit-credit) FROM journal_lines WHERE account_code='1100' AND party_type='customer' AND party_id=cu.id),0) AS balance
+      FROM customers cu WHERE cu.active=1 ORDER BY cu.name`);
+    const products = await q(c.env, `SELECT p.*, COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) AS wh
+      FROM products p WHERE p.active=1 ORDER BY p.name`);
+    const vans = await q(c.env, 'SELECT * FROM vans WHERE active=1 ORDER BY number');
+    const recent = await q(c.env, `SELECT s.*, cu.name AS customer FROM sales s LEFT JOIN customers cu ON cu.id=s.customer_id
+      ORDER BY s.id DESC LIMIT 12`);
+    return c.json({ customers, products, vans, recent });
+  });
+
+  // ---------- API: spot-sales ----------
+  app.get('/api/spot-sales', async (c) => {
+    const user = c.get('user');
+    const rows = await q(c.env, `SELECT st.*, v.number, sm.name AS salesman FROM settlements st
+      LEFT JOIN vans v ON v.id=st.van_id LEFT JOIN salesmen sm ON sm.id=st.salesman_id
+      WHERE st.status='posted' ORDER BY st.id DESC LIMIT 30`);
+    return c.json({ settlements: rows });
+  });
 }

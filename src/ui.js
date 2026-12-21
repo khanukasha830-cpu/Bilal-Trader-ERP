@@ -5,7 +5,7 @@ export const CSS = `
 :root{--wine:#641e30;--wine-dark:#421421;--wine-mid:#8e2d43;--red:#a52c43;--red-dark:#762039;--red-soft:#f8e6e8;--ink:#291821;--muted:#786a73;--line:#efdee1;--bg:#fff9f6;--card:rgba(255,255,255,.88);--green:#0f7b4f;--green-soft:#e7f6ee;--amber:#a16207;--blue:#1d4ed8;--blue-soft:#e8f0fe;--rose:#f8e6e8;--rose-2:#f3dadd;--cream:#fff9f6;--paper:#fffdfb;--shadow:0 8px 24px rgba(87,32,49,.075)}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
-body{font-family:"DM Sans",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--cream);color:var(--ink);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+body{font-family:"DM Sans",Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--cream);color:var(--ink);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;overflow-x:hidden}
 a{color:inherit;text-decoration:none}
 h1,h2,h3,h4{margin:0}
 svg{flex:none}
@@ -243,6 +243,7 @@ table.items td{padding:5px 6px}
 @media (max-width:1100px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.g23,.g13{grid-template-columns:1fr}}
 @media (max-width:900px){
  .app{flex-direction:column}
+ .main{margin-left:0;width:100%;max-width:100%}
  .burger{display:inline-grid}
  .sidebar{position:fixed;top:0;left:0;height:100vh;width:260px;transform:translateX(-100%);transition:transform .25s;z-index:100;border-right:1px solid var(--line);overflow-y:auto}
  .sidebar.open{transform:translateX(0)}
@@ -437,7 +438,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=23" />
+<link rel="stylesheet" href="/styles.css?v=24" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>

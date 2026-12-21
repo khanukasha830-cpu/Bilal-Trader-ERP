@@ -247,9 +247,10 @@ table.items td{padding:5px 6px}
  .topsearch input{width:180px}
  .content{padding:16px 14px 50px}
  .g2,.g3,.g4{grid-template-columns:1fr}
+ .card .body{overflow-x:auto}
  .pagehead .ptitle{font-size:21px}
 }
-@media (max-width:560px){.topsearch{display:none}.wf-arrow{display:none}}
+@media (max-width:560px){.topsearch{display:none}.search{display:none}.wf-arrow{display:none}}
 @media print{
  body{background:#fff;font-size:12px}
  .sidebar,.topbar,.no-print,.msg,.tabs,.stepbar{display:none!important}
@@ -427,7 +428,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=20" />
+<link rel="stylesheet" href="/styles.css?v=21" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>

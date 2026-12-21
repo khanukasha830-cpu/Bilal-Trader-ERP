@@ -228,11 +228,11 @@ table.items td{padding:5px 6px}
 .lvl-track i.ok{background:#22a05a}.lvl-track i.low{background:#dc2626}
 /* Workflow */
 .wf{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
-.wf-step{flex:1;min-width:0;display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:11px;padding:10px 10px;background:#fff;transition:border-color .15s,box-shadow .15s,transform .1s}
+.wf-step{flex:1 1 150px;min-width:0;display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:11px;padding:10px 10px;background:#fff;transition:border-color .15s,box-shadow .15s,transform .1s}
 .wf-step:hover{border-color:#f0dfe2;box-shadow:0 6px 16px rgba(165,44,67,.08);transform:translateY(-1px)}
 .wf-ic{width:32px;height:32px;border-radius:9px;background:var(--red-soft);color:var(--red);display:grid;place-items:center;flex:none}
 .wf-ic svg{width:18px;height:18px}
-.wf-step b{display:block;font-size:11.5px;font-weight:650;color:var(--ink);white-space:nowrap}
+.wf-step b{display:block;font-size:11.5px;font-weight:650;color:var(--ink);white-space:normal}
 .wf-step span{display:block;font-size:9.5px;color:var(--muted);margin-top:1px}
 .wf-arrow{display:grid;place-items:center;color:#cbd5e1;flex:none}
 .wf-arrow svg{width:16px;height:16px}
@@ -259,6 +259,10 @@ table.items td{padding:5px 6px}
  .g2,.g3,.g4{grid-template-columns:1fr}
  .card .body{overflow-x:auto}
  .pagehead .ptitle{font-size:21px}
+ .wf{flex-direction:column;flex-wrap:nowrap}
+ .wf-step{width:100%;flex:none}
+ .wf-arrow{display:none}
+ .wf-step b{white-space:normal}
 }
 @media (max-width:560px){.topsearch{display:none}.search{display:none}.wf-arrow{display:none}}
 @media print{
@@ -438,7 +442,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=24" />
+<link rel="stylesheet" href="/styles.css?v=25" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>

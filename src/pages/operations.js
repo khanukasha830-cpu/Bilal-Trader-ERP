@@ -171,7 +171,7 @@ export function operationRoutes(app) {
       ok: c.req.query('ok'), err: c.req.query('err'),
       actions: html`<button class="btn" onclick="window.print()">Print Slip</button><a class="btn" href="/issuance">← Issuance</a>${settle ? html`<a class="btn primary" href="/settlement/${settle.id}">Settlement</a>` : html`<a class="btn primary" href="/settlement/new?van=${iss.van_id}&date=${iss.date}">Settle This Van</a>`}`.toString(),
       children: html`<div class="sheet">
-        <div class="shead"><div><div class="brandline">Cola Next Distribution</div><h2>Morning Stock Issuance Slip</h2>
+        <div class="shead"><div><div class="brandline">Bilal Trader Distribution</div><h2>Morning Stock Issuance Slip</h2>
           <div class="small muted">Spot Sales &amp; Van Settlement System</div></div>
           <div style="text-align:right"><b>ISS-${String(iss.id).padStart(4, '0')}</b><div class="small muted">${niceDate(iss.date)}</div></div></div>
         <div class="kv">
@@ -403,7 +403,7 @@ export function operationRoutes(app) {
       ok: c.req.query('ok'),
       actions: html`<button class="btn" onclick="window.print()">Print Receipt</button><a class="btn primary" href="/pos">New Sale</a>`.toString(),
       children: html`<div class="sheet">
-        <div class="shead"><div><div class="brandline">Cola Next Distribution</div><h2>Cash / Credit Memo</h2><div class="small muted">Counter Sales Receipt</div></div>
+        <div class="shead"><div><div class="brandline">Bilal Trader Distribution</div><h2>Cash / Credit Memo</h2><div class="small muted">Counter Sales Receipt</div></div>
           <div style="text-align:right"><b>${sale.invoice_no}</b><div class="small muted">${niceDate(sale.date)}</div></div></div>
         <div class="kv"><div><span>Customer</span><b>${sale.customer || 'Walk-in Customer'}</b></div><div><span>Payment Mode</span><b>${sale.payment_mode}</b></div>
           <div><span>Phone</span><b>${sale.phone || '-'}</b></div><div><span>Sold From</span><b>${sale.loc_type === 'van' ? 'Van #' + sale.loc_id : 'Warehouse'}</b></div></div>

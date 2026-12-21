@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "cola-next-erp",
+  "name": "bilal-trader-erp",
   "main": "src/index.js",
   "compatibility_date": "2025-06-01",
   "assets": { "directory": "./public", "binding": "ASSETS" },

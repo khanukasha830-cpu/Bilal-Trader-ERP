@@ -31,9 +31,9 @@ export function coreRoutes(app) {
     const noticeClass = noticeText ? 'notice visible' : 'notice';
     return c.html(html`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sign in | Cola Next</title><style>${raw(LOGIN_CSS)}</style></head>
+<title>Sign in | Bilal Trader</title><style>${raw(LOGIN_CSS)}</style></head>
 <body><main class="page">
-<header class="brand"><div class="brand-icon">CN</div><div><div class="brand-name">Cola Next</div><div class="brand-sub">Distribution ERP</div></div></header>
+<header class="brand"><div class="brand-icon">BT</div><div><div class="brand-name">Bilal Trader</div><div class="brand-sub">Distribution ERP</div></div></header>
 <div class="wrap">
 <section class="card" aria-label="Employee login">
 <h1>Sign in to your account</h1>
@@ -47,7 +47,7 @@ export function coreRoutes(app) {
 <p class="help">Need access? <strong>Contact your administrator.</strong></p>
 </section>
 </div>
-<footer class="footer">Cola Next &middot; Distribution ERP</footer>
+<footer class="footer">Bilal Trader &middot; Distribution ERP</footer>
 </main>
 <script>
 (function(){var btn=document.getElementById('show'),pw=document.getElementById('password');if(!btn||!pw)return;btn.addEventListener('click',function(){var t=pw.type==='password';pw.type=t?'text':'password';btn.setAttribute('aria-pressed',String(t));btn.setAttribute('aria-label',t?'Hide password':'Show password');btn.style.color=t?'#a52c43':'';});})();

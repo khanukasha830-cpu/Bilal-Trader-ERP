@@ -1,4 +1,4 @@
-# Cola Next Distribution ERP
+# Bilal Trader Distribution ERP
 
 A beverage distribution ERP built with Hono and Cloudflare D1 (SQLite).
 

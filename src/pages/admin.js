@@ -140,14 +140,14 @@ export function adminRoutes(app) {
     const tables = ['products', 'customers', 'suppliers', 'routes', 'warehouses', 'vans', 'salesmen', 'assignments',
       'stock', 'issuances', 'issuance_items', 'sales', 'sale_items', 'settlements', 'settlement_items',
       'settlement_credits', 'settlement_recoveries', 'payments', 'expenses', 'journal', 'journal_lines', 'accounts'];
-    const data = { generated_at: new Date().toISOString(), company: 'Cola Next Distribution', tables: {} };
+    const data = { generated_at: new Date().toISOString(), company: 'Bilal Trader Distribution', tables: {} };
     for (const t of tables) {
       try { data.tables[t] = await q(c.env, `SELECT * FROM ${t} LIMIT 20000`); } catch { data.tables[t] = []; }
     }
     await logAction(c.env, c.get('user').id, c.get('user').username, 'data.backup', 'Full JSON backup downloaded');
     return c.body(JSON.stringify(data, null, 2), 200, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': `attachment; filename="cola-next-backup-${todayPK()}.json"`,
+      'Content-Disposition': `attachment; filename="bilal-trader-backup-${todayPK()}.json"`,
     });
   });
 }

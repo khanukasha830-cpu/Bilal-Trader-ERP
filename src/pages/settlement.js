@@ -444,7 +444,7 @@ export function settlementRoutes(app) {
         ${s.status === 'draft' && WRITE.includes(user.role) ? html`<form method="post" action="/settlement/${s.id}/post" style="display:inline"><button class="btn primary" type="submit">Post Settlement</button></form>` : ''}
         ${s.status === 'draft' && user.role === 'admin' ? html`<form method="post" action="/settlement/${s.id}/delete" style="display:inline"><button class="btn" type="submit">Delete Draft</button></form>` : ''}`.toString(),
       children: html`<div class="sheet">
-        <div class="shead"><div><div class="brandline">Cola Next Distribution</div><h2>Van Settlement Slip</h2>
+        <div class="shead"><div><div class="brandline">Bilal Trader Distribution</div><h2>Van Settlement Slip</h2>
           <div class="small muted">Daily spot sales and cash settlement</div></div>
           <div style="text-align:right"><b>STL-${String(s.id).padStart(4, '0')}</b><div class="small muted">${niceDate(s.date)}</div>${statusBadge(s.status)}</div></div>
         <div class="kv">

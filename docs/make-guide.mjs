@@ -1,10 +1,10 @@
-// Builds the Cola Next Distribution ERP user guide PDF.
+// Builds the Bilal Trader Distribution ERP user guide PDF.
 // Run: node docs/make-guide.mjs
 import PDFDocument from 'pdfkit';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const OUT = 'docs/Cola-Next-ERP-User-Guide.pdf';
+const OUT = 'docs/Bilal-Trader-ERP-User-Guide.pdf';
 const URL = 'https://cola-next-erp-510bj2-preview.freebuff.site';
 
 const RED = '#d8232a';
@@ -21,8 +21,8 @@ const doc = new PDFDocument({
   margins: { top: 56, bottom: 56, left: 56, right: 56 },
   bufferPages: true,
   info: {
-    Title: 'Cola Next Distribution ERP - User Guide',
-    Author: 'Cola Next Distribution',
+    Title: 'Bilal Trader Distribution ERP - User Guide',
+    Author: 'Bilal Trader Distribution',
     Subject: 'How to use the distribution ERP',
   },
 });
@@ -283,7 +283,7 @@ note('Read this first', [
 // ---------------------------------------------------------------- 1
 h1('Section 1', 'System overview and login accounts', 'One system for stock, vans, spot sales, counter sales, credit and accounts.');
 
-p('Cola Next Distribution ERP is a web application. You do not install anything. You open the link in a browser and sign in with your own account.');
+p('Bilal Trader Distribution ERP is a web application. You do not install anything. You open the link in a browser and sign in with your own account.');
 p('The software keeps the warehouse stock, the stock on each van, the salesman ledger, customer credit, cash recovery and the accounts in one database. Every document you save updates the stock and the ledgers by itself.');
 
 h2('What you can do');
@@ -819,7 +819,7 @@ for (let i = range.start; i < range.start + range.count; i++) {
   doc.page.margins.bottom = 0;
   const y = PH - 38;
   doc.save().moveTo(LEFT, y - 10).lineTo(PW - LEFT, y - 10).lineWidth(0.5).strokeColor(LINE).stroke().restore();
-  doc.font('Helvetica').fontSize(7.8).fillColor(MUTED).text('Cola Next Distribution  |  ERP User Guide', LEFT, y, { width: 300, lineBreak: false });
+  doc.font('Helvetica').fontSize(7.8).fillColor(MUTED).text('Bilal Trader Distribution  |  ERP User Guide', LEFT, y, { width: 300, lineBreak: false });
   doc.font('Helvetica').fontSize(7.8).fillColor(MUTED).text('Page ' + (i + 1) + ' of ' + range.count, PW - LEFT - 120, y, { width: 120, align: 'right', lineBreak: false });
   doc.page.margins.bottom = oldBottom;
 }

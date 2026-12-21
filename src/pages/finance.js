@@ -118,7 +118,7 @@ export function financeRoutes(app) {
       user, active: '/recovery', title: 'Recovery Receipt', subtitle: `R-${p.id}`,
       actions: html`<button class="btn" onclick="window.print()">Print Receipt</button><a class="btn primary" href="/recovery">← Recovery</a>`.toString(),
       children: html`<div class="sheet">
-        <div class="shead"><div><div class="brandline">Cola Next Distribution</div><h2>Payment Receipt</h2><div class="small muted">Credit &amp; Recovery</div></div>
+        <div class="shead"><div><div class="brandline">Bilal Trader Distribution</div><h2>Payment Receipt</h2><div class="small muted">Credit &amp; Recovery</div></div>
           <div style="text-align:right"><b>R-${String(p.id).padStart(4, '0')}</b><div class="small muted">${niceDate(p.date)}</div></div></div>
         <div class="kv"><div><span>Customer</span><b>${p.name}</b></div><div><span>Code</span><b>${p.code}</b></div>
           <div><span>Mode</span><b>${p.mode}</b></div><div><span>Reference</span><b>${p.ref || '-'}</b></div></div>

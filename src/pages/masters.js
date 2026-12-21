@@ -1,0 +1,796 @@
+import { html, raw } from 'hono/html';
+import { q, one, run, r2, postJournal, addStock, logAction, todayPK, shiftDate, partyBalance, stockValue } from '../db.js';
+import { num, money, amount, niceDate, assignmentFor, backWith, customerAging } from '../lib.js';
+import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, moneyCell, statusBadge, iconSvg } from '../ui.js';
+
+const WRITE = ['admin', 'manager'];
+
+function guard(c, roles = WRITE) {
+  const user = c.get('user');
+  if (!roles.includes(user.role)) return c.text('You do not have permission for this action.', 403);
+  return null;
+}
+
+export function masterRoutes(app) {
+  // ---------------- PRODUCTS ----------------
+  const productTone = (p) => {
+    const s = `${p.category || ''} ${p.name || ''}`.toLowerCase();
+    if (s.includes('lemon')) return 'amber';
+    if (s.includes('mango') || s.includes('orange')) return 'orange';
+    if (s.includes('water')) return 'blue';
+    if (s.includes('diet') || s.includes('green')) return 'green';
+    return '';
+  };
+
+  const filterProducts = (all, { search = '', cat = '', status = '' }) => all.filter((p) => {
+    const hay = `${p.name} ${p.sku} ${p.category || ''}`.toLowerCase();
+    if (search && !hay.includes(search.toLowerCase())) return false;
+    if (cat && p.category !== cat) return false;
+    if (status === 'active' && !p.active) return false;
+    if (status === 'inactive' && p.active) return false;
+    return true;
+  });
+
+  const loadProducts = (env) => q(env, `SELECT p.*,
+      COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) AS wh,
+      COALESCE((SELECT SUM(qty) FROM stock WHERE product_id=p.id AND loc_type='van'),0) AS van_qty
+      FROM products p ORDER BY p.name`);
+
+  app.get('/products', async (c) => {
+    const user = c.get('user');
+    const editId = num(c.req.query('edit'));
+    const showForm = c.req.query('new') === '1' || !!editId;
+    const editing = editId ? await one(c.env, 'SELECT * FROM products WHERE id = ?', editId) : null;
+    const all = await loadProducts(c.env);
+    const search = String(c.req.query.q || '').trim();
+    const cat = String(c.req.query.cat || '').trim();
+    const status = String(c.req.query.status || '').trim();
+    const products = filterProducts(all, { search, cat, status });
+    const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort();
+    const activeCount = all.filter((p) => p.active).length;
+    const cartons = all.reduce((t, p) => t + (p.unit === 'Carton' ? num(p.wh) : num(p.wh) / Math.max(1, num(p.pack_size, 1))), 0);
+
+    const form = html`<form method="post" action="/products">
+      ${editing ? html`<input type="hidden" name="id" value="${editing.id}" />` : ''}
+      <div class="formgrid">
+        ${field('SKU / Code', 'sku', { value: editing?.sku || '', required: true, placeholder: 'CN-1500' })}
+        ${field('Product Name', 'name', { value: editing?.name || '', required: true, placeholder: 'Cola Next 1.5L' })}
+        ${field('Category', 'category', { value: editing?.category || '', placeholder: 'Cola' })}
+        ${selectField('Unit', 'unit', [['Bottle', 'Bottle'], ['Pack', 'Pack'], ['Carton', 'Carton']], { selected: editing?.unit || 'Bottle' })}
+        ${field('Bottles / Pack', 'pack_size', { type: 'number', value: editing?.pack_size ?? 24, min: 1, required: true })}
+        ${field('Purchase Rate (cost)', 'purchase_rate', { type: 'number', step: '0.01', value: editing?.purchase_rate ?? '', required: true })}
+        ${field('Selling Rate', 'sale_rate', { type: 'number', step: '0.01', value: editing?.sale_rate ?? '', required: true })}
+        ${field('Carton Rate', 'carton_rate', { type: 'number', step: '0.01', value: editing?.carton_rate ?? 0 })}
+      </div>
+      <div class="formfoot">
+        <a class="btn" href="/products">Cancel</a>
+        <button class="btn primary" type="submit">${editing ? 'Update Product' : 'Save Product'}</button>
+      </div>
+    </form>`;
+
+    const rows = products.map((p) => html`<tr>
+      <td><div class="prodcell"><span class="picon ${productTone(p)}">${raw(iconSvg('bottle'))}</span><div><b>${p.name}</b><div class="small muted">${p.sku}</div></div></div></td>
+      <td>${p.unit === 'Carton' ? '1 unit' : `${amount(p.pack_size)} pcs`}</td>
+      <td class="num mono">${amount(p.purchase_rate)}</td>
+      <td class="num mono">${amount(p.sale_rate)}</td>
+      <td class="num mono">${amount(p.carton_rate)}</td>
+      <td class="num mono">${amount(p.wh)}</td>
+      <td class="num mono">${amount(p.van_qty)}</td>
+      <td>${p.active ? badge('Active', 'ok round') : badge('Inactive', 'mute round')}</td>
+      <td class="no-print" style="white-space:nowrap">
+        <a class="iconbtn sm" href="/products?edit=${p.id}" title="Edit ${p.name}" aria-label="Edit ${p.name}" style="display:inline-grid;vertical-align:middle">${raw(iconSvg('pencil'))}</a>
+        <form method="post" action="/products/${p.id}/toggle" style="display:inline-block;margin-left:4px;vertical-align:middle">
+          <button class="iconbtn sm" type="submit" title="${p.active ? 'Disable' : 'Enable'} ${p.name}" aria-label="${p.active ? 'Disable' : 'Enable'} ${p.name}">${raw(iconSvg('power'))}</button></form>
+      </td>
+    </tr>`);
+
+    const qs = new URLSearchParams();
+    if (search) qs.set('q', search);
+    if (cat) qs.set('cat', cat);
+    if (status) qs.set('status', status);
+
+    const catalog = html`<section class="card">
+      <div class="cathead">
+        <h3>Product Catalog</h3>
+        <form method="get" action="/products" class="catbar no-print" role="search">
+          <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${search}" placeholder="Search products or SKU" aria-label="Search products or SKU" /></label>
+          <select class="input" name="cat" onchange="this.form.submit()" aria-label="Category">
+            <option value="">All Categories</option>
+            ${cats.map((x) => html`<option value="${x}" ${x === cat ? raw('selected') : ''}>${x}</option>`)}
+          </select>
+          <select class="input" name="status" onchange="this.form.submit()" aria-label="Status">
+            <option value="">All Status</option>
+            <option value="active" ${status === 'active' ? raw('selected') : ''}>Active</option>
+            <option value="inactive" ${status === 'inactive' ? raw('selected') : ''}>Inactive</option>
+          </select>
+          <button class="btn sm" type="submit">Search</button>
+          ${(search || cat || status) ? html`<a class="btn sm" href="/products">Clear</a>` : ''}
+        </form>
+        <span class="catcount">${products.length} product${products.length === 1 ? '' : 's'}</span>
+      </div>
+      <div class="body tight">
+        <table class="table"><thead>${tableHead(['Product / SKU', 'Pack Size', ['Purchase Rate', 'num'], ['Selling Rate', 'num'], ['Carton Rate', 'num'], ['Warehouse', 'num'], ['Van Stock', 'num'], 'Status', 'Actions'])}</thead>
+          <tbody>${rows.length ? rows : emptyRow(9, 'No products match your filter.')}</tbody></table>
+      </div>
+      <div class="catfoot">${products.length ? `Showing 1–${products.length} of ${products.length}${(search || cat || status) ? ` (filtered from ${all.length})` : ''}` : `Showing 0 of ${all.length}`}</div>
+    </section>`;
+
+    return c.html(layout({
+      user, active: '/products', title: 'Products & Rates',
+      subtitle: 'Manage products, packaging, prices and stock.',
+      actions: html`<a class="btn outline-red" href="/products/export${qs.toString() ? '?' + qs.toString() : ''}">${raw(iconSvg('download'))}Export</a>
+        <a class="btn primary" href="/products?new=1${qs.toString() ? '&' + qs.toString() : ''}">${raw(iconSvg('plus'))}Add product</a>`.toString(),
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      children: html`
+        ${showForm ? html`<div style="margin-bottom:16px">${card(editing ? 'Edit Product' : 'Add New Product', form, { hint: 'Rates are per selling unit' })}</div>` : ''}
+        <div class="grid g3" style="margin-bottom:16px">
+          ${stat('Active SKUs', String(activeCount), all.length !== activeCount ? `${all.length} total in catalog` : 'All products available', 'red')}
+          ${stat('Warehouse stock value', money(await stockValue(c.env, 'warehouse', 1)), 'At purchase cost', 'blue')}
+          ${stat('Cartons in stock', amount(cartons), 'Approx. pack conversion', 'green')}
+        </div>
+        ${catalog}`,
+    }));
+  });
+
+  app.get('/products/export', async (c) => {
+    const all = await loadProducts(c.env);
+    const rows = filterProducts(all, {
+      search: String(c.req.query.q || '').trim(),
+      cat: String(c.req.query.cat || '').trim(),
+      status: String(c.req.query.status || '').trim(),
+    });
+    const cell = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+    const lines = [['SKU', 'Product', 'Category', 'Pack Size', 'Purchase Rate', 'Selling Rate', 'Carton Rate', 'Warehouse', 'Van Stock', 'Status'].map(cell).join(',')];
+    for (const p of rows) {
+      lines.push([p.sku, p.name, p.category || '', p.pack_size, p.purchase_rate, p.sale_rate, p.carton_rate, p.wh, p.van_qty, p.active ? 'Active' : 'Inactive'].map(cell).join(','));
+    }
+    return c.body('\ufeff' + lines.join('\r\n'), 200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="products-${todayPK()}.csv"`,
+    });
+  });
+
+  app.post('/products', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const id = num(b.id);
+    if (!b.sku || !b.name || num(b.sale_rate) <= 0) return backWith(c, '/products', 'err', 'SKU, name and selling rate are required.');
+    if (id) {
+      await run(c.env, `UPDATE products SET sku=?, name=?, category=?, unit=?, pack_size=?, purchase_rate=?, sale_rate=?, carton_rate=? WHERE id=?`,
+        String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), id);
+      await logAction(c.env, c.get('user').id, c.get('user').username, 'product.update', `Product ${b.sku}`);
+      return backWith(c, '/products', 'ok', 'Product updated.');
+    }
+    try {
+      await run(c.env, `INSERT INTO products (sku, name, category, unit, pack_size, purchase_rate, sale_rate, carton_rate, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)`,
+        String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), new Date().toISOString());
+    } catch {
+      return backWith(c, '/products', 'err', 'This SKU already exists.');
+    }
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'product.create', `${b.name}`);
+    return backWith(c, '/products', 'ok', 'Product saved.');
+  });
+
+  app.post('/products/:id/toggle', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    await run(c.env, 'UPDATE products SET active = 1 - active WHERE id = ?', num(c.req.param('id')));
+    return backWith(c, '/products', 'ok', 'Product status changed.');
+  });
+
+  // ---------------- INVENTORY ----------------
+  app.get('/inventory', async (c) => {
+    const user = c.get('user');
+    const tab = c.req.query('tab') || 'stock';
+    const today = todayPK();
+    const invQ = String(c.req.query('q') || '').trim();
+    const invStatus = String(c.req.query('ss') || '').trim();
+
+    const products = await q(c.env, 'SELECT * FROM products WHERE active = 1 ORDER BY name');
+    const productOptions = products.map((p) => [p.id, `${p.sku} · ${p.name}`]);
+    const vanOptions = (await q(c.env, 'SELECT id, number FROM vans WHERE active = 1 ORDER BY number')).map((v) => [v.id, v.number]);
+    const whOptions = (await q(c.env, 'SELECT id, name FROM warehouses ORDER BY id')).map((w) => [w.id, w.name]);
+
+    const stockRows = await q(c.env, `SELECT p.sku, p.name, p.unit, p.purchase_rate,
+        COALESCE(SUM(CASE WHEN s.loc_type='warehouse' THEN s.qty END),0) AS wh_qty,
+        COALESCE(SUM(CASE WHEN s.loc_type='van' THEN s.qty END),0) AS van_qty
+      FROM products p LEFT JOIN stock s ON s.product_id = p.id
+      GROUP BY p.id ORDER BY p.name`);
+
+    const moves = await q(c.env, `SELECT m.*, p.name, p.sku FROM stock_moves m JOIN products p ON p.id = m.product_id
+      ORDER BY m.date DESC, m.id DESC LIMIT 40`);
+
+    const purchases = await q(c.env, `SELECT pu.*, s.name AS supplier,
+      (SELECT COUNT(*) FROM purchase_items pi WHERE pi.purchase_id = pu.id) AS lines
+      FROM purchases pu LEFT JOIN suppliers s ON s.id = pu.supplier_id ORDER BY pu.date DESC, pu.id DESC LIMIT 10`);
+
+    const adj = await q(c.env, `SELECT a.*, p.name FROM stock_adjustments a JOIN products p ON p.id = a.product_id
+      ORDER BY a.date DESC, a.id DESC LIMIT 15`);
+
+    const suppliers = await q(c.env, 'SELECT * FROM suppliers ORDER BY name');
+    const warehouses = await q(c.env, 'SELECT * FROM warehouses ORDER BY id');
+
+    const tabLink = (key, label) => html`<a href="/inventory?tab=${key}" class="${tab === key ? 'on' : ''}">${label}</a>`;
+
+    const stockStatus = (wh) => {
+      const w = num(wh);
+      if (w <= 0) return ['Out of stock', 'bad'];
+      if (w < 100) return ['Low stock', 'warn'];
+      return ['In stock', 'ok'];
+    };
+    const filteredStock = stockRows.filter((s) => {
+      const hay = `${s.sku} ${s.name}`.toLowerCase();
+      if (invQ && !hay.includes(invQ.toLowerCase())) return false;
+      const [label] = stockStatus(s.wh_qty);
+      if (invStatus === 'in' && label !== 'In stock') return false;
+      if (invStatus === 'low' && label !== 'Low stock') return false;
+      if (invStatus === 'out' && label !== 'Out of stock') return false;
+      return true;
+    });
+    const stockTable = html`<section class="card">
+      <div class="cathead">
+        <h3>Stock position</h3>
+        <form method="get" action="/inventory" class="catbar no-print" role="search">
+          <input type="hidden" name="tab" value="stock" />
+          <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${invQ}" placeholder="Search product, SKU..." aria-label="Search product, SKU" /></label>
+          <select class="input" name="ss" onchange="this.form.submit()" aria-label="Stock status">
+            <option value="" ${invStatus === '' ? raw('selected') : ''}>Stock status: All</option>
+            <option value="in" ${invStatus === 'in' ? raw('selected') : ''}>In stock</option>
+            <option value="low" ${invStatus === 'low' ? raw('selected') : ''}>Low stock</option>
+            <option value="out" ${invStatus === 'out' ? raw('selected') : ''}>Out of stock</option>
+          </select>
+          <button class="btn sm" type="submit">Search</button>
+          ${(invQ || invStatus) ? html`<a class="btn sm" href="/inventory?tab=stock">Clear</a>` : ''}
+        </form>
+      </div>
+      <div class="body tight">
+        <table class="table"><thead>${tableHead(['SKU', 'Product', ['Warehouse Qty', 'num'], ['Van Qty', 'num'], ['Cost Rate', 'num'], ['Stock Value', 'num'], 'Stock Status'])}</thead>
+          <tbody>${filteredStock.map((s) => {
+            const [label, tone] = stockStatus(s.wh_qty);
+            return html`<tr>
+              <td class="mono">${s.sku}</td><td>${s.name}</td>
+              <td class="num mono">${amount(s.wh_qty)}</td><td class="num mono">${amount(s.van_qty)}</td>
+              <td class="num mono">${amount(s.purchase_rate)}</td>
+              <td class="num mono">${amount((num(s.wh_qty) + num(s.van_qty)) * num(s.purchase_rate))}</td>
+              <td>${badge(label, tone + ' round')}</td></tr>`;
+          })}</tbody></table>
+      </div>
+      <div class="catfoot">${filteredStock.length ? `Showing 1–${filteredStock.length} of ${filteredStock.length}${(invQ || invStatus) ? ` (filtered from ${stockRows.length})` : ''}` : `No stock rows match. ${stockRows.length} total.`}</div>
+    </section>`;
+
+    const purchaseForm = html`<form method="post" action="/inventory/purchase">
+      <div class="formgrid">
+        ${field('Date', 'date', { type: 'date', value: today, required: true })}
+        ${selectField('Supplier', 'supplier_id', suppliers.map((s) => [s.id, s.name]), { blank: 'Select supplier', required: true })}
+        ${field('Invoice No', 'invoice_no', { placeholder: 'SUP-1234' })}
+        ${field('Paid Amount', 'paid', { type: 'number', step: '0.01', value: 0 })}
+        ${selectField('Warehouse', 'warehouse_id', whOptions, { selected: 1, required: true })}
+      </div>
+      <table class="table items" style="margin-top:14px"><thead>${tableHead(['Product', ['Qty', 'num'], ['Rate', 'num'], ['Amount', 'num'], ''])}</thead>
+        <tbody id="purchaseBody">
+          <tr><td><select name="items[0][product_id]">${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select></td>
+          <td><input type="number" step="0.01" min="0" name="items[0][qty]" value="0" /></td>
+          <td><input type="number" step="0.01" min="0" name="items[0][rate]" value="0" /></td>
+          <td class="num mono">0</td><td><button type="button" class="btn sm" onclick="removeRow(this)">×</button></td></tr>
+        </tbody></table>
+      <div class="rowline" style="margin-top:8px"><button type="button" class="btn sm" onclick="addRow('purchaseRow','purchaseBody')">+ Add Line</button></div>
+      <template id="purchaseRow"><tr>
+        <td><select name="items[__i__][product_id]">${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select></td>
+        <td><input type="number" step="0.01" min="0" name="items[__i__][qty]" value="0" /></td>
+        <td><input type="number" step="0.01" min="0" name="items[__i__][rate]" value="0" /></td>
+        <td class="num mono">0</td><td><button type="button" class="btn sm" onclick="removeRow(this)">×</button></td></tr></template>
+      <div class="formfoot"><button class="btn primary" type="submit">Receive Stock</button></div>
+    </form>`;
+
+    const adjustForm = html`<form method="post" action="/inventory/adjust">
+      <div class="formgrid">
+        ${field('Date', 'date', { type: 'date', value: today, required: true })}
+        ${selectField('Product', 'product_id', productOptions, { required: true })}
+        ${selectField('Type', 'type', [['return', 'Stock Return (increase)'], ['damage', 'Damaged Stock (decrease)'], ['adjustment', 'Adjustment (+/-)']], { required: true })}
+        ${selectField('Location', 'loc_type', [['warehouse', 'Warehouse'], ['van', 'Van']], { required: true })}
+        ${selectField('Warehouse', 'warehouse_id', whOptions, { selected: 1 })}
+        ${selectField('Van', 'van_id', vanOptions, { blank: '-' })}
+        ${field('Quantity', 'qty', { type: 'number', step: '0.01', required: true, hint: 'Use negative for adjustment decrease' })}
+        ${field('Notes', 'notes', { placeholder: 'Leakage, breakage, return...' })}
+      </div>
+      <div class="formfoot"><button class="btn primary" type="submit">Post Adjustment</button></div>
+    </form>`;
+
+    const movesTable = html`<table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Rate', 'num'], 'Location', 'Reference'])}</thead>
+      <tbody>${moves.length ? moves.map((m) => html`<tr>
+        <td>${niceDate(m.date)}</td><td>${m.name}<div class="small muted">${m.sku}</div></td>
+        <td>${badge(m.type, m.qty > 0 ? 'ok' : 'warn')}</td>
+        <td class="num mono">${amount(m.qty)}</td><td class="num mono">${amount(m.rate)}</td>
+        <td>${m.loc_type === 'van' ? 'Van #' + m.loc_id : 'Warehouse'}</td>
+        <td class="small muted">${m.ref_type || ''}${m.ref_id ? ' #' + m.ref_id : ''}</td></tr>`) : emptyRow(7, 'No stock movements yet.')}</tbody></table>`;
+
+    const purchaseTable = html`<table class="table"><thead>${tableHead(['Date', 'Supplier', 'Invoice', ['Lines', 'num'], ['Total', 'num'], ['Paid', 'num']])}</thead>
+      <tbody>${purchases.length ? purchases.map((p) => html`<tr><td>${niceDate(p.date)}</td><td>${p.supplier || '-'}</td><td class="mono">${p.invoice_no || '-'}</td>
+        <td class="num">${p.lines}</td><td class="num mono">${money(p.total)}</td><td class="num mono">${money(p.paid)}</td></tr>`) : emptyRow(6)}</tbody></table>`;
+
+    const adjTable = html`<table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Value', 'num'], 'Notes'])}</thead>
+      <tbody>${adj.length ? adj.map((a) => html`<tr><td>${niceDate(a.date)}</td><td>${a.name}</td><td>${badge(a.type, a.type === 'damage' ? 'bad' : 'info')}</td>
+        <td class="num mono">${amount(a.qty)}</td><td class="num mono">${money(a.value)}</td><td class="small muted">${a.notes || '-'}</td></tr>`) : emptyRow(6)}</tbody></table>`;
+
+    const whList = [];
+    for (const w of warehouses) whList.push({ ...w, value: await stockValue(c.env, 'warehouse', w.id) });
+    const warehouseBox = html`<div class="grid g2">
+      <div>${whList.map((w) => html`<div class="rowline" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:7px 0">
+        <span><b>${w.name}</b><div class="small muted">${w.address || ''}</div></span>
+        <span class="pill">${money(w.value)}</span></div>`)}</div>
+      <form method="post" action="/inventory/warehouse">
+        <div class="formgrid">${field('New Warehouse', 'name', { required: true, placeholder: 'Depot 2' })}${field('Address', 'address', {})}</div>
+        <div class="formfoot"><button class="btn dark" type="submit">Add Warehouse</button></div>
+      </form>
+    </div>`;
+
+    const body = tab === 'moves' ? movesTable
+      : tab === 'purchase' ? html`${purchaseForm}<div style="height:16px"></div>${card('Recent Purchases', purchaseTable, { tight: true })}`
+      : tab === 'adjust' ? html`<div class="grid g2">${card('Stock Return / Damage / Adjustment', adjustForm)}<div>${card('Warehouse Management', warehouseBox)}</div></div><div style="height:16px"></div>${card('Recent Adjustments', adjTable, { tight: true })}`
+      : html`${stockTable}<div style="height:14px"></div><div class="small muted">Closing stock = opening + purchases + returns − issuance − sales − damages.</div>`;
+
+    return c.html(layout({
+      user, active: '/inventory', title: 'Inventory & Stock',
+      subtitle: 'Opening & closing stock, receiving, returns, damages and warehouses',
+      actions: html`<a class="btn primary" href="/inventory?tab=purchase">+ Receive Stock</a>`.toString(),
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      children: html`<div class="tabs">${tabLink('stock', 'Stock Position')}${tabLink('purchase', 'Purchase / Receive')}${tabLink('adjust', 'Returns & Damages')}${tabLink('moves', 'Stock Movements')}</div>
+        ${tab === 'stock' ? html`        <div class="grid g4" style="margin-bottom:16px">
+          ${stat('Warehouse Value', money(await stockValue(c.env, 'warehouse', 1)), '', 'blue')}
+          ${stat('Van Stock Value', money(await stockValue(c.env, 'van', 1) + await stockValue(c.env, 'van', 2) + await stockValue(c.env, 'van', 3) + await stockValue(c.env, 'van', 4)), '', '')}
+          ${stat('Damaged This Month', money((await one(c.env, `SELECT COALESCE(SUM(value),0) v FROM stock_adjustments WHERE type='damage' AND date >= ?`, today.slice(0, 7) + '-01'))?.v || 0), '', 'red')}
+          ${stat('Low Stock Alerts', String(stockRows.filter((s) => num(s.wh_qty) < 100).length), '', 'green')}
+        </div>` : ''}
+        ${tab === 'stock' ? html`${body}` : card(tab === 'moves' ? 'Stock Movement Ledger' : tab === 'purchase' ? 'Purchase & Stock Receiving' : 'Stock Return & Adjustment', body, { tight: tab === 'moves' })}`,
+    }));
+  });
+
+  app.post('/inventory/purchase', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody({ all: true });
+    const date = String(b.date || todayPK());
+    const whId = num(b.warehouse_id, 1);
+    const rows = [];
+    for (const key of Object.keys(b)) {
+      const m = key.match(/^items\[(\d+)\]\[product_id\]$/);
+      if (!m) continue;
+      const i = m[1];
+      const pid = num(b[`items[${i}][product_id]`]);
+      const qn = num(b[`items[${i}][qty]`]);
+      const rate = num(b[`items[${i}][rate]`]);
+      if (pid && qn > 0) rows.push({ pid, qty: qn, rate, amt: r2(qn * rate) });
+    }
+    if (!rows.length) return backWith(c, '/inventory?tab=purchase', 'err', 'Add at least one product with quantity.');
+    const total = r2(rows.reduce((t, r) => t + r.amt, 0));
+    const paid = Math.min(r2(num(b.paid)), total);
+    const purchaseId = (await run(c.env,
+      'INSERT INTO purchases (date, supplier_id, invoice_no, total, paid, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      date, num(b.supplier_id) || null, b.invoice_no || '', total, paid, '', c.get('user').id, new Date().toISOString())).meta.last_row_id;
+    for (const r of rows) {
+      await run(c.env, 'INSERT INTO purchase_items (purchase_id, product_id, qty, rate, amount) VALUES (?,?,?,?,?)', purchaseId, r.pid, r.qty, r.rate, r.amt);
+      await addStock(c.env, r.pid, 'warehouse', whId, r.qty);
+      await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, ref_id, narration, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        date, r.pid, 'warehouse', whId, r.qty, r.rate, r.amt, 'purchase', 'purchase', purchaseId, 'Stock received', c.get('user').id, new Date().toISOString());
+    }
+    const lines = [
+      { account: '1200', debit: total },
+      { account: '2000', partyType: 'supplier', partyId: num(b.supplier_id) || null, credit: total },
+    ];
+    if (paid > 0) {
+      lines.push({ account: '2000', partyType: 'supplier', partyId: num(b.supplier_id) || null, debit: paid });
+      lines.push({ account: '1000', credit: paid });
+    }
+    await postJournal(c.env, { date, refType: 'purchase', refId: purchaseId, narration: `Stock purchase ${b.invoice_no || ''}`.trim(), lines, userId: c.get('user').id });
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'stock.purchase', `Purchase #${purchaseId} ${money(total)}`);
+    return backWith(c, '/inventory?tab=purchase', 'ok', `Stock received. Value ${money(total)}.`);
+  });
+
+  app.post('/inventory/adjust', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const type = String(b.type);
+    let qn = num(b.qty);
+    if (type === 'return') qn = Math.abs(qn);
+    if (type === 'damage') qn = -Math.abs(qn);
+    if (!qn) return backWith(c, '/inventory?tab=adjust', 'err', 'Quantity cannot be zero.');
+    const locType = b.loc_type === 'van' ? 'van' : 'warehouse';
+    const locId = locType === 'van' ? num(b.van_id) : num(b.warehouse_id, 1);
+    if (!locId) return backWith(c, '/inventory?tab=adjust', 'err', 'Select a van or warehouse.');
+    const product = await one(c.env, 'SELECT * FROM products WHERE id = ?', num(b.product_id));
+    if (!product) return backWith(c, '/inventory?tab=adjust', 'err', 'Product not found.');
+    const value = r2(Math.abs(qn) * num(product.purchase_rate));
+    const date = String(b.date || todayPK());
+
+    await addStock(c.env, product.id, locType, locId, qn);
+    await run(c.env, 'INSERT INTO stock_adjustments (date, product_id, loc_type, loc_id, type, qty, rate, value, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      date, product.id, locType, locId, type, qn, product.purchase_rate, value, b.notes || '', c.get('user').id, new Date().toISOString());
+    await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, narration, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      date, product.id, locType, locId, qn, product.purchase_rate, value, type, 'adjustment', b.notes || '', c.get('user').id, new Date().toISOString());
+    await postJournal(c.env, {
+      date, refType: 'adjustment', narration: `${type} - ${product.name} (${qn})`,
+      lines: qn > 0
+        ? [{ account: locType === 'van' ? '1150' : '1200', partyType: locType === 'van' ? 'van' : null, partyId: locType === 'van' ? locId : null, debit: value },
+           { account: '6030', credit: value }]
+        : [{ account: '6030', debit: value },
+           { account: locType === 'van' ? '1150' : '1200', partyType: locType === 'van' ? 'van' : null, partyId: locType === 'van' ? locId : null, credit: value }],
+      userId: c.get('user').id,
+    });
+    await logAction(c.env, c.get('user').id, c.get('user').username, `stock.${type}`, `${product.name} qty ${qn}`);
+    return backWith(c, '/inventory?tab=adjust', 'ok', 'Stock adjustment posted.');
+  });
+
+  app.post('/inventory/warehouse', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    if (!b.name) return backWith(c, '/inventory?tab=adjust', 'err', 'Warehouse name is required.');
+    await run(c.env, 'INSERT INTO warehouses (name, address) VALUES (?,?)', String(b.name), b.address || '');
+    return backWith(c, '/inventory?tab=adjust', 'ok', 'Warehouse added.');
+  });
+
+  // ---------------- CUSTOMERS ----------------
+  app.get('/customers', async (c) => {
+    const user = c.get('user');
+    const search = String(c.req.query('q') || '').trim();
+    const routeFilter = String(c.req.query('route') || '').trim();
+    const statusFilter = String(c.req.query('status') || '').trim();
+    const showForm = c.req.query('new') === '1';
+    const routes = await q(c.env, `SELECT r.id, r.name, a.name AS area FROM routes r LEFT JOIN areas a ON a.id = r.area_id ORDER BY r.name`);
+    const routeOptions = routes.map((r) => [r.id, r.name]);
+
+    const allCustomers = await q(c.env, `SELECT cu.*, r.name AS route_name, a.name AS area_name,
+        COALESCE((SELECT SUM(jl.debit - jl.credit) FROM journal_lines jl WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=cu.id),0) AS balance,
+        COALESCE((SELECT SUM(total-credit) FROM sales WHERE customer_id=cu.id AND date = ?),0) AS today_sales
+      FROM customers cu LEFT JOIN routes r ON r.id = cu.route_id LEFT JOIN areas a ON a.id = r.area_id
+      ORDER BY cu.name`, todayPK());
+
+    const customers = allCustomers.filter((cu) => {
+      const hay = `${cu.name} ${cu.code} ${cu.phone || ''} ${cu.shop_name || ''}`.toLowerCase();
+      if (search && !hay.includes(search.toLowerCase())) return false;
+      if (routeFilter && String(cu.route_id) !== routeFilter) return false;
+      const bal = num(cu.balance);
+      const limit = num(cu.credit_limit);
+      const over = limit > 0 && bal > limit;
+      if (statusFilter === 'active' && !cu.active) return false;
+      if (statusFilter === 'inactive' && cu.active) return false;
+      if (statusFilter === 'over' && !over) return false;
+      return true;
+    });
+
+    const totalOutstanding = r2(customers.reduce((t, x) => t + num(x.balance), 0));
+
+    const form = html`<form method="post" action="/customers">
+      <div class="formgrid">
+        ${field('Customer Name', 'name', { required: true, placeholder: 'Al-Madina Store' })}
+        ${field('Shop Name', 'shop_name', { placeholder: 'Al-Madina Store' })}
+        ${field('Phone', 'phone', { placeholder: '0321-1234567' })}
+        ${field('Address', 'address', { placeholder: 'Main Boulevard' })}
+        ${selectField('Route', 'route_id', routeOptions, { blank: 'Select route', required: true })}
+        ${field('Opening Balance', 'opening_balance', { type: 'number', step: '0.01', value: 0 })}
+        ${field('Credit Limit', 'credit_limit', { type: 'number', step: '0.01', value: 0 })}
+        ${field('Discount %', 'discount_pct', { type: 'number', step: '0.01', value: 0 })}
+      </div>
+      <div class="formfoot"><a class="btn" href="/customers">Cancel</a><button class="btn primary" type="submit">Register Customer</button></div>
+    </form>`;
+
+    const rows = customers.map((cu) => {
+      const bal = num(cu.balance);
+      const limit = num(cu.credit_limit);
+      const over = limit > 0 && bal > limit;
+      const status = over ? ['Over Limit', 'bad'] : cu.active ? ['Active', 'ok'] : ['Inactive', 'mute'];
+      return html`<tr>
+        <td class="mono">${cu.code}</td>
+        <td><a href="/customers/${cu.id}"><b>${cu.name}</b></a></td>
+        <td class="small">${cu.phone || '-'}</td>
+        <td>${cu.route_name || '-'}</td>
+        <td class="num mono">${money(bal)}</td>
+        <td class="num mono">${limit ? money(limit) : 'No limit'}</td>
+        <td class="num mono">${amount(cu.discount_pct)}%</td>
+        <td>${badge(status[0], status[1] + ' round')}</td>
+        <td class="no-print"><a class="btn sm" href="/customers/${cu.id}">Ledger</a></td>
+      </tr>`;
+    });
+
+    const qs = new URLSearchParams();
+    if (search) qs.set('q', search);
+    if (routeFilter) qs.set('route', routeFilter);
+    if (statusFilter) qs.set('status', statusFilter);
+
+    return c.html(layout({
+      user, active: '/customers', title: 'Customers & Area',
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      actions: html`<a class="btn primary" href="/customers?new=1${qs.toString() ? '&' + qs.toString() : ''}">${raw(iconSvg('plus'))}Register customer</a>`.toString(),
+      children: html`
+        ${showForm ? html`<div style="margin-bottom:16px">${card('Register Customer', form, { hint: 'Opening balance posts to the customer ledger' })}</div>` : ''}
+        <div class="grid g4" style="margin-bottom:16px">
+          ${stat('Customers', String(customers.length), '', '')}
+          ${stat('Market Outstanding', money(totalOutstanding), '', 'red')}
+          ${stat('Over-limit Accounts', String(customers.filter((x) => num(x.credit_limit) > 0 && num(x.balance) > num(x.credit_limit)).length), '', 'blue')}
+          ${stat('Today Counter Sales', money(customers.reduce((t, x) => t + num(x.today_sales), 0)), '', 'green')}
+        </div>
+        <section class="card">
+          <div class="cathead">
+            <h3>Customer Directory</h3>
+            <form method="get" action="/customers" class="catbar no-print" role="search">
+              <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${search}" placeholder="Search by name, code or phone" aria-label="Search by name, code or phone" /></label>
+              <select class="input" name="route" onchange="this.form.submit()" aria-label="Route">
+                <option value="">All Routes</option>
+                ${routes.map((r) => html`<option value="${r.id}" ${String(r.id) === routeFilter ? raw('selected') : ''}>${r.name}</option>`)}
+              </select>
+              <select class="input" name="status" onchange="this.form.submit()" aria-label="Status">
+                <option value="">All Status</option>
+                <option value="active" ${statusFilter === 'active' ? raw('selected') : ''}>Active</option>
+                <option value="inactive" ${statusFilter === 'inactive' ? raw('selected') : ''}>Inactive</option>
+                <option value="over" ${statusFilter === 'over' ? raw('selected') : ''}>Over limit</option>
+              </select>
+              <button class="btn sm" type="submit">Search</button>
+              ${(search || routeFilter || statusFilter) ? html`<a class="btn sm" href="/customers">Clear</a>` : ''}
+            </form>
+            <span class="catcount">${customers.length} customer${customers.length === 1 ? '' : 's'}</span>
+          </div>
+          <div class="body tight">
+            <table class="table"><thead>${tableHead(['Code', 'Customer / Shop', 'Phone', 'Route', ['Outstanding (Rs)', 'num'], ['Credit Limit (Rs)', 'num'], 'Discount', 'Status', 'Ledger'])}</thead>
+              <tbody>${rows.length ? rows : emptyRow(9, 'No customers match your filter.')}</tbody></table>
+          </div>
+          <div class="catfoot">${customers.length ? `Showing 1–${customers.length} of ${customers.length}${(search || routeFilter || statusFilter) ? ` (filtered from ${allCustomers.length})` : ''}` : `No customers match. ${allCustomers.length} total.`}</div>
+        </section>`,
+    }));
+  });
+
+  app.post('/customers', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    if (!b.name || !b.route_id) return backWith(c, '/customers', 'err', 'Name and route are required.');
+    const count = (await one(c.env, 'SELECT COUNT(*) AS n FROM customers'))?.n || 0;
+    const code = 'C-' + String(count + 1).padStart(3, '0');
+    const opening = r2(num(b.opening_balance));
+    let id;
+    try {
+      id = (await run(c.env, `INSERT INTO customers (code, name, shop_name, phone, address, route_id, opening_balance, credit_limit, discount_pct, active, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+        code, String(b.name).trim(), b.shop_name || '', b.phone || '', b.address || '', num(b.route_id), opening, num(b.credit_limit), num(b.discount_pct), new Date().toISOString())).meta.last_row_id;
+    } catch {
+      return backWith(c, '/customers', 'err', 'Could not save customer. Try again.');
+    }
+    if (opening > 0) {
+      await postJournal(c.env, {
+        date: todayPK(), refType: 'customer_opening', refId: id, narration: `Opening balance ${code} ${b.name}`,
+        lines: [
+          { account: '1100', partyType: 'customer', partyId: id, debit: opening },
+          { account: '3000', credit: opening },
+        ], userId: c.get('user').id,
+      });
+    }
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'customer.create', `${code} ${b.name}`);
+    return backWith(c, '/customers', 'ok', `Customer ${code} registered.`);
+  });
+
+  app.get('/customers/:id', async (c) => {
+    const user = c.get('user');
+    const id = num(c.req.param('id'));
+    const cu = await one(c.env, `SELECT cu.*, r.name AS route_name, a.name AS area_name FROM customers cu
+      LEFT JOIN routes r ON r.id = cu.route_id LEFT JOIN areas a ON a.id = r.area_id WHERE cu.id = ?`, id);
+    if (!cu) return c.notFound();
+    const balance = await partyBalance(c.env, '1100', 'customer', id);
+    const aging = await customerAging(c.env, id);
+    const ledger = await q(c.env, `SELECT jl.*, j.ref_type, j.narration FROM journal_lines jl JOIN journal j ON j.id = jl.journal_id
+      WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=? ORDER BY jl.date DESC, jl.id DESC LIMIT 200`, id);
+    const sales = await q(c.env, 'SELECT * FROM sales WHERE customer_id = ? ORDER BY date DESC, id DESC LIMIT 20', id);
+    const payments = await q(c.env, 'SELECT * FROM payments WHERE customer_id = ? ORDER BY date DESC, id DESC LIMIT 20', id);
+    const settlements = await q(c.env, `SELECT s.*, v.number FROM settlement_credits sc JOIN settlements s ON s.id = sc.settlement_id
+      LEFT JOIN vans v ON v.id=s.van_id WHERE sc.customer_id = ? ORDER BY s.date DESC LIMIT 10`, id);
+
+    return c.html(layout({
+      user, active: '/customers', title: cu.name, subtitle: `${cu.code} · ${cu.route_name || 'No route'} · ${cu.area_name || ''}`,
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      actions: html`<a class="btn" href="/customers">← All Customers</a>`.toString(),
+      children: html`
+        <div class="grid g4" style="margin-bottom:16px">
+          ${stat('Outstanding Balance', money(balance), 'Current receivable', balance > 0 ? 'red' : 'green')}
+          ${stat('Credit Limit', cu.credit_limit ? money(cu.credit_limit) : 'Not set', cu.credit_limit ? `Available ${money(Math.max(0, num(cu.credit_limit) - balance))}` : 'Cash only', 'blue')}
+          ${stat('Discount', amount(cu.discount_pct) + '%', 'On every sale', '')}
+          ${stat('Opening Balance', money(cu.opening_balance), 'At registration', '')}
+        </div>
+        <div class="grid g23">
+          <div class="grid">
+            ${card('Party Ledger', html`<table class="table"><thead>${tableHead(['Date', 'Particulars', 'Reference', ['Debit', 'num'], ['Credit', 'num'], ['Balance', 'num']])}</thead>
+              <tbody>${ledger.length ? ledger.map((l) => html`<tr><td>${niceDate(l.date)}</td><td>${l.narration || l.ref_type}</td>
+                <td class="small muted">${l.ref_type}${l.ref_type === 'settlement' ? ' #' + l.ref_type : ''}</td>
+                <td class="num mono">${l.debit ? amount(l.debit) : '-'}</td><td class="num mono">${l.credit ? amount(l.credit) : '-'}</td>
+                <td class="num mono">${amount(l.debit - l.credit)}</td></tr>`) : emptyRow(6, 'No ledger entries.')}</tbody></table>`, { tight: true })}
+            ${card('Credit Sales from Van Settlement', html`<table class="table"><thead>${tableHead(['Date', 'Van', ['Credit Amount', 'num'], 'Settlement'])}</thead>
+              <tbody>${settlements.length ? settlements.map((s) => html`<tr><td>${niceDate(s.date)}</td><td>${s.number}</td>
+                <td class="num mono">${money(num(s.credit_sales))}</td><td><a class="btn sm" href="/settlement/${s.id}">View Slip</a></td></tr>`) : emptyRow(4)}</tbody></table>`, { tight: true })}
+          </div>
+          <div class="grid">
+            ${card('Receive Payment', html`<form method="post" action="/customers/${id}/payment">
+              <div class="grid">${field('Date', 'date', { type: 'date', value: todayPK(), required: true })}
+              ${field('Amount', 'amount', { type: 'number', step: '0.01', required: true, hint: `Outstanding ${money(balance)}` })}
+              ${selectField('Mode', 'mode', [['cash', 'Cash'], ['bank', 'Bank']], { selected: 'cash' })}
+              ${field('Reference', 'ref', { placeholder: 'Receipt / cheque no' })}</div>
+              <div class="formfoot"><button class="btn primary" type="submit">Post Receipt</button></div></form>`)}
+            ${card('Outstanding Aging', html`<table class="table"><tbody>
+              <tr><td>0 – 30 days</td><td class="num mono">${money(aging.current)}</td></tr>
+              <tr><td>31 – 60 days</td><td class="num mono">${money(aging.d30)}</td></tr>
+              <tr><td>61 – 90 days</td><td class="num mono">${money(aging.d60)}</td></tr>
+              <tr><td>91 – 180 days</td><td class="num mono">${money(aging.d90)}</td></tr>
+              <tr><td>Above 180 days</td><td class="num mono">${money(aging.old)}</td></tr>
+              <tr><td class="strong">Total</td><td class="num mono strong">${money(balance)}</td></tr></tbody></table>`, { tight: true })}
+            ${card('Payment History', html`<table class="table"><thead>${tableHead(['Date', ['Amount', 'num'], 'Mode', 'Ref'])}</thead>
+              <tbody>${payments.length ? payments.map((p) => html`<tr><td>${niceDate(p.date)}</td><td class="num mono">${money(p.amount)}</td><td>${p.mode}</td><td class="small muted">${p.ref || '-'}</td></tr>`) : emptyRow(4)}</tbody></table>`, { tight: true })}
+          </div>
+        </div>
+        ${card('Counter Sales History', html`<table class="table"><thead>${tableHead(['Invoice', 'Date', ['Total', 'num'], ['Paid', 'num'], ['Credit', 'num'], 'Mode'])}</thead>
+          <tbody>${sales.length ? sales.map((s) => html`<tr><td class="mono">${s.invoice_no}</td><td>${niceDate(s.date)}</td>
+            <td class="num mono">${money(s.total)}</td><td class="num mono">${money(s.paid)}</td><td class="num mono">${money(s.credit)}</td><td>${s.payment_mode}</td></tr>`) : emptyRow(6)}</tbody></table>`, { tight: true })}`,
+    }));
+  });
+
+  app.post('/customers/:id/payment', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const id = num(c.req.param('id'));
+    const b = await c.req.parseBody();
+    const amt = r2(num(b.amount));
+    const balance = await partyBalance(c.env, '1100', 'customer', id);
+    if (amt <= 0) return backWith(c, `/customers/${id}`, 'err', 'Enter a payment amount.');
+    if (amt > balance + 0.01) return backWith(c, `/customers/${id}`, 'err', `Payment is more than the outstanding balance (${money(balance)}).`);
+    const date = String(b.date || todayPK());
+    const mode = b.mode === 'bank' ? 'bank' : 'cash';
+    const payId = (await run(c.env, 'INSERT INTO payments (date, customer_id, amount, mode, ref, notes, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      date, id, amt, mode, b.ref || '', 'Customer receipt', 'counter', c.get('user').id, new Date().toISOString())).meta.last_row_id;
+    await postJournal(c.env, {
+      date, refType: 'receipt', refId: payId, narration: `Payment received - ${b.ref || mode}`,
+      lines: [
+        { account: mode === 'bank' ? '1010' : '1000', debit: amt },
+        { account: '1100', partyType: 'customer', partyId: id, credit: amt },
+      ], userId: c.get('user').id,
+    });
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'recovery.receipt', `Customer #${id} ${money(amt)}`);
+    return backWith(c, `/customers/${id}`, 'ok', `Payment of ${money(amt)} posted. Receipt #${payId}.`);
+  });
+
+  // ---------------- VANS & SALESMEN ----------------
+  app.get('/vans', async (c) => {
+    const user = c.get('user');
+    const today = todayPK();
+    const vans = await q(c.env, 'SELECT * FROM vans ORDER BY number');
+    const salesmen = await q(c.env, 'SELECT * FROM salesmen ORDER BY name');
+    const routes = await q(c.env, 'SELECT r.id, r.name, a.name AS area FROM routes r LEFT JOIN areas a ON a.id=r.area_id ORDER BY r.name');
+    const vansView = [];
+    for (const v of vans) {
+      const asg = await assignmentFor(c.env, today, v.id);
+      vansView.push({
+        ...v,
+        salesman: asg?.salesman_name || '-',
+        route: asg?.route_name || '-',
+        outstanding: asg ? await partyBalance(c.env, '1300', 'salesman', asg.salesman_id) : 0,
+        stock: await stockValue(c.env, 'van', v.id),
+      });
+    }
+    const vanRows = vansView.map((v) => html`<tr>
+      <td><b>${v.number}</b><div class="small muted">${v.model || ''}</div></td>
+      <td>${v.salesman}</td><td>${v.route}</td>
+      <td class="num mono">${money(v.stock)}</td>
+      <td class="num mono">${money(v.outstanding)}</td>
+      <td>${v.active ? badge('Active', 'ok') : badge('Inactive', 'mute')}</td>
+      <td class="no-print"><a class="btn sm" href="/vans/${v.id}">Details</a> <a class="btn sm" href="/issuance?van=${v.id}">Issue</a></td>
+    </tr>`);
+
+    const smRows = [];
+    for (const s of salesmen) {
+      smRows.push(html`<tr><td>${s.name}<div class="small muted">${s.phone || ''}</div></td>
+      <td class="num mono">${money(await partyBalance(c.env, '1300', 'salesman', s.id))}</td>
+      <td>${s.active ? badge('Active', 'ok') : badge('Inactive', 'mute')}</td></tr>`);
+    }
+
+    return c.html(layout({
+      user, active: '/vans', title: 'Van & Salesman Management',
+      subtitle: 'Fleet, salesmen, route assignment, rotation and van ledgers',
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      children: html`
+        <div class="grid g4" style="margin-bottom:16px">
+          ${stat('Vans', String(vans.length), 'Registered vehicles', '')}
+          ${stat('Salesmen', String(salesmen.length), 'Field staff', 'blue')}
+          ${stat('Van Stock Value', money(vansView.reduce((t, v) => t + v.stock, 0)), 'Loaded stock', 'green')}
+          ${stat('Salesman Outstanding', money(vansView.reduce((t, v) => t + v.outstanding, 0)), 'Receivable from staff', 'red')}
+        </div>
+        <div class="grid g23">
+          ${card('Van Fleet & Assignment', html`<table class="table"><thead>${tableHead(['Van', 'Salesman (today)', 'Route', ['Stock Value', 'num'], ['Outstanding', 'num'], 'Status', ''])}</thead>
+            <tbody>${vanRows.length ? vanRows : emptyRow(7)}</tbody></table>`, { tight: true })}
+          ${card('Assign Van to Salesman', html`<form method="post" action="/vans/assign">
+            <div class="grid">${field('Date', 'date', { type: 'date', value: today, required: true })}
+            ${selectField('Van', 'van_id', vans.map((v) => [v.id, v.number]), { required: true })}
+            ${selectField('Salesman', 'salesman_id', salesmen.map((s) => [s.id, s.name]), { required: true })}
+            ${selectField('Route', 'route_id', routes.map((r) => [r.id, `${r.name} (${r.area || ''})`]), { required: true })}</div>
+            <div class="formfoot"><button class="btn primary" type="submit">Save Assignment</button></div></form>`, { hint: 'Salesman rotation is applied from the selected date' })}
+        </div>
+        <div style="height:16px"></div>
+        <div class="grid g2">
+          ${card('Salesmen & Ledger Balance', html`<table class="table"><thead>${tableHead(['Salesman', ['Outstanding', 'num'], 'Status'])}</thead><tbody>${smRows.length ? smRows : emptyRow(3)}</tbody></table>`, { tight: true })}
+          <div class="grid">
+            ${card('Register Van', html`<form method="post" action="/vans"><div class="formgrid">${field('Van Number', 'number', { required: true, placeholder: 'Van 05' })}${field('Model', 'model', { placeholder: 'Suzuki Bolan' })}</div>
+              <div class="formfoot"><button class="btn dark" type="submit">Add Van</button></div></form>`)}
+            ${card('Register Salesman', html`<form method="post" action="/salesmen"><div class="formgrid">${field('Name', 'name', { required: true })}${field('Phone', 'phone', {})}</div>
+              <div class="formfoot"><button class="btn dark" type="submit">Add Salesman</button></div></form>`)}
+          </div>
+        </div>`,
+    }));
+  });
+
+  app.post('/vans', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    if (!b.number) return backWith(c, '/vans', 'err', 'Van number is required.');
+    try {
+      await run(c.env, 'INSERT INTO vans (number, model, active) VALUES (?,?,1)', String(b.number).trim(), b.model || '');
+    } catch {
+      return backWith(c, '/vans', 'err', 'This van number already exists.');
+    }
+    return backWith(c, '/vans', 'ok', 'Van registered.');
+  });
+
+  app.post('/salesmen', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    if (!b.name) return backWith(c, '/vans', 'err', 'Salesman name is required.');
+    await run(c.env, 'INSERT INTO salesmen (name, phone, active) VALUES (?,?,1)', String(b.name).trim(), b.phone || '');
+    return backWith(c, '/vans', 'ok', 'Salesman registered.');
+  });
+
+  app.post('/vans/assign', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    if (!b.van_id || !b.salesman_id || !b.route_id) return backWith(c, '/vans', 'err', 'Van, salesman and route are required.');
+    await run(c.env, 'INSERT INTO assignments (date, van_id, salesman_id, route_id, created_at) VALUES (?,?,?,?,?)',
+      String(b.date || todayPK()), num(b.van_id), num(b.salesman_id), num(b.route_id), new Date().toISOString());
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'van.assign', `Van ${b.van_id} → salesman ${b.salesman_id}`);
+    return backWith(c, '/vans', 'ok', 'Van and salesman assignment saved.');
+  });
+
+  app.get('/vans/:id', async (c) => {
+    const user = c.get('user');
+    const id = num(c.req.param('id'));
+    const van = await one(c.env, 'SELECT * FROM vans WHERE id = ?', id);
+    if (!van) return c.notFound();
+    const asg = await assignmentFor(c.env, todayPK(), id);
+    const stockRows = await q(c.env, `SELECT p.sku, p.name, s.qty, p.purchase_rate, p.sale_rate FROM stock s JOIN products p ON p.id=s.product_id
+      WHERE s.loc_type='van' AND s.loc_id=? AND s.qty <> 0 ORDER BY p.name`, id);
+    const ledger = await q(c.env, `SELECT jl.*, j.narration, j.ref_type FROM journal_lines jl JOIN journal j ON j.id=jl.journal_id
+      WHERE jl.account_code='1150' AND jl.party_type='van' AND jl.party_id=? ORDER BY jl.date DESC, jl.id DESC LIMIT 100`, id);
+    const settlements = await q(c.env, 'SELECT * FROM settlements WHERE van_id=? ORDER BY date DESC LIMIT 15', id);
+    const vanStockValue = r2(stockRows.reduce((t, s) => t + num(s.qty) * num(s.purchase_rate), 0));
+
+    return c.html(layout({
+      user, active: '/vans', title: `${van.number} · Van Ledger`,
+      subtitle: `${van.model || ''} · Salesman ${asg?.salesman_name || '-'} · Route ${asg?.route_name || '-'}`,
+      actions: html`<a class="btn" href="/vans">← All Vans</a>`.toString(),
+      children: html`
+        <div class="grid g3" style="margin-bottom:16px">
+          ${stat('Van Stock Value', money(vanStockValue), 'At cost', 'blue')}
+          ${stat('Salesman Outstanding', money(asg ? await partyBalance(c.env, '1300', 'salesman', asg.salesman_id) : 0), asg?.salesman_name || '-', 'red')}
+          ${stat('Settlements', String(settlements.length), 'Recent 15 shown', 'green')}
+        </div>
+        <div class="grid g2">
+          ${card('Stock On Van', html`<table class="table"><thead>${tableHead(['Product', ['Qty', 'num'], ['Cost', 'num'], ['Sale Rate', 'num'], ['Value', 'num']])}</thead>
+            <tbody>${stockRows.length ? stockRows.map((s) => html`<tr><td>${s.name}<div class="small muted">${s.sku}</div></td>
+              <td class="num mono">${amount(s.qty)}</td><td class="num mono">${amount(s.purchase_rate)}</td><td class="num mono">${amount(s.sale_rate)}</td>
+              <td class="num mono">${money(num(s.qty) * num(s.purchase_rate))}</td></tr>`) : emptyRow(5, 'No stock on this van.')}</tbody></table>`, { tight: true })}
+          ${card('Van Stock Ledger', html`<table class="table"><thead>${tableHead(['Date', 'Particulars', ['Debit', 'num'], ['Credit', 'num']])}</thead>
+            <tbody>${ledger.length ? ledger.map((l) => html`<tr><td>${niceDate(l.date)}</td><td>${l.narration}</td>
+              <td class="num mono">${l.debit ? amount(l.debit) : '-'}</td><td class="num mono">${l.credit ? amount(l.credit) : '-'}</td></tr>`) : emptyRow(4)}</tbody></table>`, { tight: true })}
+        </div>
+        <div style="height:16px"></div>
+        ${card('Van Settlements', html`<table class="table"><thead>${tableHead(['Date', 'Salesman', ['Sales', 'num'], ['Cash', 'num'], ['Credit', 'num'], ['Closing', 'num'], 'Status', ''])}</thead>
+          <tbody>${settlements.length ? settlements.map((s) => html`<tr><td>${niceDate(s.date)}</td><td>${asg?.salesman_name || '-'}</td>
+            <td class="num mono">${money(s.sales_value)}</td><td class="num mono">${money(s.cash_sales)}</td><td class="num mono">${money(s.credit_sales)}</td>
+            <td class="num mono">${money(s.closing_balance)}</td><td>${statusBadge(s.status)}</td><td><a class="btn sm" href="/settlement/${s.id}">Slip</a></td></tr>`) : emptyRow(8)}</tbody></table>`, { tight: true })}`,
+    }));
+  });
+}

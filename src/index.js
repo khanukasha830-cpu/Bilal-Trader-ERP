@@ -1,0 +1,89 @@
+import { Hono } from 'hono';
+import { ensureSchema } from './db.js';
+import { loadUser } from './auth.js';
+import { CSS, canSee } from './ui.js';
+import { coreRoutes } from './pages/core.js';
+import { masterRoutes } from './pages/masters.js';
+import { operationRoutes } from './pages/operations.js';
+import { settlementRoutes } from './pages/settlement.js';
+import { financeRoutes } from './pages/finance.js';
+import { reportRoutes } from './pages/reports.js';
+import { adminRoutes } from './pages/admin.js';
+
+const app = new Hono();
+let ready = false;
+
+app.use('*', async (c, next) => {
+  if (!ready) {
+    await ensureSchema(c.env);
+    ready = true;
+  }
+  await next();
+});
+
+app.get('/styles.css', (c) => c.body(CSS, 200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }));
+
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  const path = url.pathname;
+
+  if (path === '/login') {
+    const user = await loadUser(c);
+    if (user) return c.redirect('/');
+    return next();
+  }
+  if (path === '/styles.css' || path === '/favicon.ico') return next();
+
+  const user = await loadUser(c);
+  if (!user) return c.redirect('/login');
+  c.set('user', user);
+
+  if (c.req.method === 'POST') {
+    const origin = c.req.header('origin');
+    if (origin) {
+      try {
+        if (new URL(origin).host !== url.host) return c.text('Cross-site request blocked.', 403);
+      } catch {
+        return c.text('Bad origin.', 403);
+      }
+    }
+    const ctype = c.req.header('content-type') || '';
+    if (!ctype.includes('application/x-www-form-urlencoded') && !ctype.includes('multipart/form-data')) {
+      return c.text('Unsupported content type.', 415);
+    }
+  }
+
+  const base = path === '/' ? '/' : '/' + path.slice(1).split('/')[0];
+  if (!canSee(user.role, base)) {
+    return c.html(`<div style="font-family:system-ui;padding:40px;max-width:520px;margin:0 auto">
+      <h1 style="font-size:20px">403 · Access denied</h1>
+      <p style="color:#475569">Your role (${user.role}) cannot open this page.</p>
+      <p><a href="/" style="color:#a52c43">Back to dashboard</a></p></div>`, 403);
+  }
+  await next();
+});
+
+coreRoutes(app);
+masterRoutes(app);
+operationRoutes(app);
+settlementRoutes(app);
+financeRoutes(app);
+reportRoutes(app);
+adminRoutes(app);
+
+app.notFound((c) => c.html(`<div style="font-family:system-ui;padding:40px;max-width:520px;margin:0 auto">
+  <h1 style="font-size:20px">404 · Page not found</h1>
+  <p style="color:#475569">The page does not exist or was moved.</p>
+  <p><a href="/" style="color:#a52c43">Back to dashboard</a></p></div>`, 404));
+
+app.onError((err, c) => {
+  console.error('Unhandled error:', err);
+  const user = c.get('user');
+  return c.html(`<div style="font-family:system-ui;padding:40px;max-width:640px;margin:0 auto">
+    <h1 style="font-size:20px">Something went wrong</h1>
+    <p style="color:#475569">The action could not be completed. No changes were saved for this request.</p>
+    <pre style="background:#f1f5f9;padding:12px;border-radius:8px;font-size:12px;white-space:pre-wrap">${!user ? 'Sign in to continue.' : String(err.message || err)}</pre>
+    <p><a href="${user ? '/' : '/login'}" style="color:#a52c43">${user ? 'Back to dashboard' : 'Go to sign in'}</a></p></div>`, 500);
+});
+
+export default app;

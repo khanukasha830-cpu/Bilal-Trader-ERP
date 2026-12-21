@@ -34,6 +34,13 @@ svg{flex:none}
 .breadcrumb svg,.breadcrumb .home svg{width:18px;height:18px}
 .breadcrumb span{color:var(--muted)}
 .top-actions,.topright{display:flex;align-items:center;gap:13px;flex-wrap:wrap}
+.burger{display:none;width:38px;height:38px;border:1px solid var(--line);background:#fff;border-radius:9px;align-items:center;justify-content:center;cursor:pointer;color:var(--ink)}
+.burger svg{width:20px;height:20px}
+.backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99}
+.backdrop.open{display:block}
+/* hide scrollbars */
+*{scrollbar-width:none;-ms-overflow-style:none}
+*::-webkit-scrollbar{display:none;width:0;height:0}
 .topsearch{position:relative;display:flex;align-items:center}
 .topsearch svg{position:absolute;left:11px;width:16px;height:16px;color:#94a3b8;pointer-events:none}
 .topsearch input{width:300px;max-width:32vw;height:38px;border:1px solid var(--line);border-radius:9px;background:#f8f9fb;padding:0 12px 0 34px;font-size:13px;color:var(--ink);outline:none;transition:border-color .15s,background .15s}
@@ -236,11 +243,13 @@ table.items td{padding:5px 6px}
 @media (max-width:1100px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}.g23,.g13{grid-template-columns:1fr}}
 @media (max-width:900px){
  .app{flex-direction:column}
- .sidebar{width:100%;flex:none;height:auto;position:static;border-right:0;border-bottom:1px solid var(--line)}
+ .burger{display:inline-grid}
+ .sidebar{position:fixed;top:0;left:0;height:100vh;width:260px;transform:translateX(-100%);transition:transform .25s;z-index:100;border-right:1px solid var(--line);overflow-y:auto}
+ .sidebar.open{transform:translateX(0)}
  .brand{padding:12px 14px}
- .nav{display:flex;overflow-x:auto;gap:4px;padding:6px 10px 10px}
- .nav .group{display:none}
- .nav a{white-space:nowrap;margin-bottom:0}
+ .nav{flex-direction:column;overflow-x:visible;gap:2px;padding:6px 10px 10px}
+ .nav .group,.nav-label{display:block}
+ .nav a{white-space:normal;margin-bottom:2px}
  .nav a.on{box-shadow:none}
  .sidefoot{display:none}
  .topbar{padding:10px 14px}
@@ -428,12 +437,13 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=22" />
+<link rel="stylesheet" href="/styles.css?v=23" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>
 <div class="app">
-  <aside class="sidebar">
+  <div class="backdrop" id="backdrop"></div>
+  <aside class="sidebar" id="sidebar">
     <a class="brand" href="/"><div class="brand-mark">BT</div><div class="brand-copy"><div class="brand-name">Bilal Trader</div><div class="brand-sub">Distribution ERP</div></div></a>
     <nav class="nav">${raw(nav)}</nav>
     <div class="admin">
@@ -443,6 +453,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
   </aside>
   <main class="main">
     <header class="topbar">
+      <button class="burger" id="burger" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="breadcrumb"><span class="home">${raw(iconSvg('home'))}</span><span style="color:#b8a7ae">›</span><span>${crumb}</span></div>
       <div class="top-actions">
         <form class="search" method="get" action="/search" role="search"><span>${raw(iconSvg('search'))}</span><input name="q" type="search" placeholder="Search products, customers, vans..." aria-label="Search" /></form>
@@ -481,6 +492,17 @@ function removeRow(btn){
 }
 function nval(id){ var el = document.getElementById(id); var v = el ? parseFloat(el.value) : 0; return isFinite(v) ? v : 0; }
 function fmt(n){ return (Math.round(n*100)/100).toLocaleString('en-US',{maximumFractionDigits:2}); }
+(function(){
+  var burger = document.getElementById('burger');
+  var sidebar = document.getElementById('sidebar');
+  var backdrop = document.getElementById('backdrop');
+  if(!burger) return;
+  function open(){ sidebar.classList.add('open'); backdrop.classList.add('open'); }
+  function close(){ sidebar.classList.remove('open'); backdrop.classList.remove('open'); }
+  burger.addEventListener('click', function(){ sidebar.classList.contains('open') ? close() : open(); });
+  backdrop.addEventListener('click', close);
+  sidebar.querySelectorAll('a').forEach(function(a){ a.addEventListener('click', close); });
+})();
 </script>
 </body></html>`;
 }

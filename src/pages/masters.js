@@ -179,6 +179,51 @@ export function masterRoutes(app) {
     return backWith(c, '/products', 'ok', 'Product status changed.');
   });
 
+  // ---------- API: inventory ----------
+  app.get('/api/inventory', async (c) => {
+    const user = c.get('user');
+    const stockRows = await q(c.env, `SELECT p.sku, p.name, p.unit, p.purchase_rate,
+        COALESCE(SUM(CASE WHEN s.loc_type='warehouse' THEN s.qty END),0) AS wh_qty,
+        COALESCE(SUM(CASE WHEN s.loc_type='van' THEN s.qty END),0) AS van_qty
+      FROM products p LEFT JOIN stock s ON s.product_id = p.id
+      GROUP BY p.id ORDER BY p.name`);
+    const moves = await q(c.env, `SELECT m.*, p.name, p.sku FROM stock_moves m JOIN products p ON p.id = m.product_id
+      ORDER BY m.date DESC, m.id DESC LIMIT 40`);
+    const purchases = await q(c.env, `SELECT pu.*, s.name AS supplier,
+      (SELECT COUNT(*) FROM purchase_items pi WHERE pi.purchase_id = pu.id) AS lines
+      FROM purchases pu LEFT JOIN suppliers s ON s.id = pu.supplier_id ORDER BY pu.date DESC, pu.id DESC LIMIT 10`);
+    const adj = await q(c.env, `SELECT a.*, p.name FROM stock_adjustments a JOIN products p ON p.id = a.product_id
+      ORDER BY a.date DESC, a.id DESC LIMIT 15`);
+    return c.json({ stockRows, moves, purchases, adj });
+  });
+
+  // ---------- API: vans ----------
+  app.get('/api/vans', async (c) => {
+    const user = c.get('user');
+    const today = todayPK();
+    const vans = await q(c.env, 'SELECT * FROM vans ORDER BY number');
+    const vansView = [];
+    for (const v of vans) {
+      const asg = await assignmentFor(c.env, today, v.id);
+      vansView.push({
+        ...v,
+        salesman: asg?.salesman_name || '-',
+        route: asg?.route_name || '-',
+        outstanding: asg ? await partyBalance(c.env, '1300', 'salesman', asg.salesman_id) : 0,
+        stock: await stockValue(c.env, 'van', v.id),
+      });
+    }
+    const salesmen = await q(c.env, 'SELECT * FROM salesmen ORDER BY name');
+    return c.json({ vans: vansView, salesmen });
+  });
+
+  // ---------- API: customers ----------
+  app.get('/api/customers', async (c) => {
+    const user = c.get('user');
+    const rows = await q(c.env, `SELECT cu.*, COALESCE((SELECT SUM(debit-credit) FROM journal_lines jl WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=cu.id),0) AS balance FROM customers cu ORDER BY cu.name`);
+    return c.json({ customers: rows });
+  });
+
   // ---------- API: products ----------
   app.get('/api/products', async (c) => {
     const user = c.get('user');

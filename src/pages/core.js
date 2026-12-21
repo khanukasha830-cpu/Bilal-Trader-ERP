@@ -308,4 +308,66 @@ export function coreRoutes(app) {
         </div>`,
     }));
   });
+
+  // ---------- API: dashboard ----------
+  app.get('/api/dashboard', async (c) => {
+    const user = c.get('user');
+    const today = todayPK();
+    let from = String(c.req.query('from') || '').trim();
+    let to = String(c.req.query('to') || '').trim();
+    const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (!isDate(from)) from = shiftDate(today, -6);
+    if (!isDate(to)) to = today;
+    if (from > to) { const t = from; from = to; to = t; }
+
+    const counter = await one(c.env, 'SELECT COALESCE(SUM(total),0) v, COUNT(*) n FROM sales WHERE date BETWEEN ? AND ?', from, to);
+    const spot = await one(c.env, `SELECT COALESCE(SUM(sales_value),0) v, COALESCE(SUM(credit_sales),0) cr, COUNT(*) n FROM settlements WHERE date BETWEEN ? AND ? AND status='posted'`, from, to);
+    const cash = await one(c.env, `SELECT COALESCE(SUM(debit-credit),0) v FROM journal_lines WHERE account_code='1000'`);
+    const ar = await one(c.env, `SELECT COALESCE(SUM(debit-credit),0) v FROM journal_lines WHERE account_code='1100'`);
+    const stockVal = await one(c.env, `SELECT COALESCE(SUM(s.qty*p.purchase_rate),0) v FROM stock s JOIN products p ON p.id=s.product_id WHERE s.loc_type='van'`);
+    const drafts = await one(c.env, `SELECT COUNT(*) n FROM settlements WHERE status='draft'`);
+    const unissued = await one(c.env, `SELECT COUNT(*) n FROM vans WHERE active=1 AND id NOT IN (SELECT van_id FROM issuances WHERE date = ?)`, to);
+    const totalVans = await one(c.env, 'SELECT COUNT(*) n FROM vans WHERE active=1');
+
+    const allDays = [];
+    let cur = from;
+    while (cur <= to) { allDays.push(cur); cur = shiftDate(cur, 1); }
+    const days = allDays.length > 31 ? allDays.slice(-31) : allDays;
+    const series = await q(c.env, `SELECT d.date,
+        COALESCE((SELECT SUM(total) FROM sales WHERE date=d.date),0) +
+        COALESCE((SELECT SUM(sales_value) FROM settlements WHERE date=d.date AND status='posted'),0) AS total
+      FROM (SELECT date FROM sales WHERE date BETWEEN ? AND ? UNION SELECT date FROM settlements WHERE date BETWEEN ? AND ?) d
+      ORDER BY d.date`, from, to, from, to);
+    const dayMap = new Map(series.map((s) => [s.date, num(s.total)]));
+    const dayTotals = days.map((d) => ({ date: d, total: dayMap.get(d) || 0 }));
+
+    const toVans = await q(c.env, `SELECT i.van_id, i.total_value, v.number, sm.name AS salesman,
+        st.id AS settlement_id, st.status FROM issuances i LEFT JOIN vans v ON v.id=i.van_id
+        LEFT JOIN salesmen sm ON sm.id=i.salesman_id LEFT JOIN settlements st ON st.issuance_id=i.id
+      WHERE i.date=? ORDER BY v.number`, to);
+    const recent = await q(c.env, `SELECT st.*, v.number, sm.name AS salesman FROM settlements st
+      LEFT JOIN vans v ON v.id=st.van_id LEFT JOIN salesmen sm ON sm.id=st.salesman_id
+      WHERE st.date BETWEEN ? AND ? ORDER BY st.id DESC LIMIT 8`, from, to);
+    const lowStock = await q(c.env, `SELECT p.name, p.sku, COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) qty
+      FROM products p WHERE p.active=1 ORDER BY qty ASC LIMIT 6`);
+    const topCustomers = await q(c.env, `SELECT cu.id, cu.name, COALESCE((SELECT SUM(debit-credit) FROM journal_lines jl WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=cu.id),0) bal
+      FROM customers cu ORDER BY bal DESC LIMIT 6`);
+
+    const d12 = new Date(today + 'T00:00:00'); d12.setMonth(d12.getMonth() - 11);
+    const twelveAgo = `${d12.getFullYear()}-${String(d12.getMonth() + 1).padStart(2, '0')}-01`;
+    const spotMonthly = await q(c.env, `SELECT substr(date,1,7) m, COALESCE(SUM(sales_value),0) sales, COALESCE(SUM(cost_value),0) cost FROM settlements WHERE status='posted' AND date >= ? GROUP BY m ORDER BY m`, twelveAgo);
+    const counterMonthlySales = await q(c.env, `SELECT substr(s.date,1,7) m, COALESCE(SUM(s.total),0) sales FROM sales s WHERE s.date >= ? GROUP BY m ORDER BY m`, twelveAgo);
+    const counterMonthlyCost = await q(c.env, `SELECT substr(s.date,1,7) m, COALESCE(SUM(si.qty*si.cost_rate),0) cost FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.date >= ? GROUP BY m ORDER BY m`, twelveAgo);
+    const monthSet = new Set([...spotMonthly.map((r) => r.m), ...counterMonthlySales.map((r) => r.m), ...counterMonthlyCost.map((r) => r.m)]);
+    const monthlyRows = [...monthSet].sort().map((m) => {
+      const sp = spotMonthly.find((r) => r.m === m) || { sales: 0, cost: 0 };
+      const cs = counterMonthlySales.find((r) => r.m === m) || { sales: 0 };
+      const cc = counterMonthlyCost.find((r) => r.m === m) || { cost: 0 };
+      const sales = num(sp.sales) + num(cs.sales);
+      const cost = num(sp.cost) + num(cc.cost);
+      return { m, sales, cost, profit: sales - cost };
+    });
+
+    return c.json({ from, to, counter, spot, cash, ar, stockVal, drafts: num(drafts?.n), unissued: num(unissued?.n), totalVans: num(totalVans?.n), dayTotals, toVans, recent, lowStock, topCustomers, monthlyRows });
+  });
 }

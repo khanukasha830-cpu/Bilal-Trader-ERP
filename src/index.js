@@ -33,6 +33,12 @@ app.use('*', async (c, next) => {
     return next();
   }
   if (path === '/styles.css' || path === '/favicon.ico') return next();
+  if (path.startsWith('/api/')) {
+    const user = await loadUser(c);
+    if (!user) return c.json({ user: null }, 401);
+    c.set('user', user);
+    return next();
+  }
 
   const user = await loadUser(c);
   if (!user) return c.redirect('/login');
@@ -61,6 +67,11 @@ app.use('*', async (c, next) => {
       <p><a href="/" style="color:#a52c43">Back to dashboard</a></p></div>`, 403);
   }
   await next();
+});
+
+app.get('/api/me', (c) => {
+  const user = c.get('user');
+  return c.json({ user: user ? { id: user.id, username: user.username, name: user.name, role: user.role } : null });
 });
 
 coreRoutes(app);

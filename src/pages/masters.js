@@ -179,6 +179,47 @@ export function masterRoutes(app) {
     return backWith(c, '/products', 'ok', 'Product status changed.');
   });
 
+  // ---------- API: products ----------
+  app.get('/api/products', async (c) => {
+    const user = c.get('user');
+    const all = await loadProducts(c.env);
+    const search = String(c.req.query('q') || '').trim().toLowerCase();
+    const cat = String(c.req.query('cat') || '').trim();
+    const status = String(c.req.query('status') || '').trim();
+    let products = all;
+    if (search) products = products.filter((p) => String(p.name).toLowerCase().includes(search) || String(p.sku).toLowerCase().includes(search));
+    if (cat) products = products.filter((p) => p.category === cat);
+    if (status === 'active') products = products.filter((p) => p.active);
+    if (status === 'inactive') products = products.filter((p) => !p.active);
+    const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort();
+    return c.json({ products, cats, total: all.length });
+  });
+
+  app.post('/api/products', async (c) => {
+    const denied = guard(c); if (denied) return denied;
+    const b = await c.req.json().catch(() => ({}));
+    if (!b.sku || !b.name || num(b.sale_rate) <= 0) return c.json({ error: 'SKU, name and selling rate are required.' }, 400);
+    const id = num(b.id);
+    if (id) {
+      await run(c.env, `UPDATE products SET sku=?, name=?, category=?, unit=?, pack_size=?, purchase_rate=?, sale_rate=?, carton_rate=? WHERE id=?`,
+        String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), id);
+      return c.json({ ok: true, id });
+    }
+    try {
+      await run(c.env, `INSERT INTO products (sku, name, category, unit, pack_size, purchase_rate, sale_rate, carton_rate, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)`,
+        String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), new Date().toISOString());
+    } catch {
+      return c.json({ error: 'This SKU already exists.' }, 400);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/products/:id/toggle', async (c) => {
+    const denied = guard(c); if (denied) return denied;
+    await run(c.env, 'UPDATE products SET active = 1 - active WHERE id = ?', num(c.req.param('id')));
+    return c.json({ ok: true });
+  });
+
   // ---------------- INVENTORY ----------------
   app.get('/inventory', async (c) => {
     const user = c.get('user');

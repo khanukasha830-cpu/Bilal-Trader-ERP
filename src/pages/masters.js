@@ -56,11 +56,11 @@ export function masterRoutes(app) {
         ${field('SKU / Code', 'sku', { value: editing?.sku || '', required: true, placeholder: 'CN-1500' })}
         ${field('Product Name', 'name', { value: editing?.name || '', required: true, placeholder: 'Cola Next 1.5L' })}
         ${field('Category', 'category', { value: editing?.category || '', placeholder: 'Cola' })}
-        ${selectField('Unit', 'unit', [['Bottle', 'Bottle'], ['Pack', 'Pack'], ['Carton', 'Carton']], { selected: editing?.unit || 'Bottle' })}
+        ${selectField('Unit', 'unit', [['Bottle', 'Bottle'], ['Pack', 'Pack'], ['Carton', 'Pet']], { selected: editing?.unit || 'Bottle' })}
         ${field('Bottles / Pack', 'pack_size', { type: 'number', value: editing?.pack_size ?? 24, min: 1, required: true })}
         ${field('Purchase Rate (cost)', 'purchase_rate', { type: 'number', step: '0.01', value: editing?.purchase_rate ?? '', required: true })}
         ${field('Selling Rate', 'sale_rate', { type: 'number', step: '0.01', value: editing?.sale_rate ?? '', required: true })}
-        ${field('Carton Rate', 'carton_rate', { type: 'number', step: '0.01', value: editing?.carton_rate ?? 0 })}
+        ${field('Pet Rate', 'carton_rate', { type: 'number', step: '0.01', value: editing?.carton_rate ?? 0 })}
       </div>
       <div class="formfoot">
         <a class="btn" href="/products">Cancel</a>
@@ -70,7 +70,7 @@ export function masterRoutes(app) {
 
     const rows = products.map((p) => html`<tr>
       <td><div class="prodcell"><span class="picon ${productTone(p)}">${raw(iconSvg('bottle'))}</span><div><b>${p.name}</b><div class="small muted">${p.sku}</div></div></div></td>
-      <td>${p.unit === 'Carton' ? '1 unit' : `${amount(p.pack_size)} pcs`}</td>
+      <td>${p.unit === 'Carton' ? '1 Pet' : `${amount(p.pack_size)} pcs`}</td>
       <td class="num mono">${amount(p.purchase_rate)}</td>
       <td class="num mono">${amount(p.sale_rate)}</td>
       <td class="num mono">${amount(p.carton_rate)}</td>
@@ -109,7 +109,7 @@ export function masterRoutes(app) {
         <span class="catcount">${products.length} product${products.length === 1 ? '' : 's'}</span>
       </div>
       <div class="body tight">
-        <table class="table"><thead>${tableHead(['Product / SKU', 'Pack Size', ['Purchase Rate', 'num'], ['Selling Rate', 'num'], ['Carton Rate', 'num'], ['Warehouse', 'num'], ['Van Stock', 'num'], 'Status', 'Actions'])}</thead>
+        <table class="table"><thead>${tableHead(['Product / SKU', 'Pack Size', ['Purchase Rate', 'num'], ['Selling Rate', 'num'], ['Pet Rate', 'num'], ['Warehouse', 'num'], ['Van Stock', 'num'], 'Status', 'Actions'])}</thead>
           <tbody>${rows.length ? rows : emptyRow(9, 'No products match your filter.')}</tbody></table>
       </div>
       <div class="catfoot">${products.length ? `Showing 1–${products.length} of ${products.length}${(search || cat || status) ? ` (filtered from ${all.length})` : ''}` : `Showing 0 of ${all.length}`}</div>
@@ -126,7 +126,7 @@ export function masterRoutes(app) {
         <div class="grid g3" style="margin-bottom:16px">
           ${stat('Active SKUs', String(activeCount), all.length !== activeCount ? `${all.length} total in catalog` : 'All products available', 'red')}
           ${stat('Warehouse stock value', money(await stockValue(c.env, 'warehouse', 1)), 'At purchase cost', 'blue')}
-          ${stat('Cartons in stock', amount(cartons), 'Approx. pack conversion', 'green')}
+          ${stat('Pet in stock', amount(cartons), 'Approx. pack conversion', 'green')}
         </div>
         ${catalog}`,
     }));
@@ -140,7 +140,7 @@ export function masterRoutes(app) {
       status: String(c.req.query.status || '').trim(),
     });
     const cell = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
-    const lines = [['SKU', 'Product', 'Category', 'Pack Size', 'Purchase Rate', 'Selling Rate', 'Carton Rate', 'Warehouse', 'Van Stock', 'Status'].map(cell).join(',')];
+    const lines = [['SKU', 'Product', 'Category', 'Pack Size', 'Purchase Rate', 'Selling Rate', 'Pet Rate', 'Warehouse', 'Van Stock', 'Status'].map(cell).join(',')];
     for (const p of rows) {
       lines.push([p.sku, p.name, p.category || '', p.pack_size, p.purchase_rate, p.sale_rate, p.carton_rate, p.wh, p.van_qty, p.active ? 'Active' : 'Inactive'].map(cell).join(','));
     }

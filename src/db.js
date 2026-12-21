@@ -268,7 +268,7 @@ async function seed(env) {
     ['OR-500', 'Next Orange 500ml', 'Orange', 'Bottle', 24, 30, 40, 960, 400],
     ['LM-500', 'Next Lemon 500ml', 'Lemon', 'Bottle', 24, 30, 40, 960, 400],
     ['WT-1500', 'Next Water 1.5L', 'Water', 'Bottle', 6, 25, 35, 210, 600],
-    ['CN-CRT', 'Cola Next 1.5L Carton', 'Cola', 'Carton', 1, 360, 480, 480, 50],
+    ['CN-CRT', 'Cola Next 1.5L Pet', 'Cola', 'Carton', 1, 360, 480, 480, 50],
     ['MN-500', 'Next Mango 500ml', 'Mango', 'Bottle', 24, 30, 40, 960, 300],
   ];
   const productIds = [];

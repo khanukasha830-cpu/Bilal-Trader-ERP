@@ -79,12 +79,12 @@ export default function Products() {
             <label>Name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
             <label>Category<input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
             <label>Unit<select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8 }}>
-              <option>Bottle</option><option>Pack</option><option>Carton</option>
+              <option value="Bottle">Bottle</option><option value="Pack">Pack</option><option value="Carton">Pet</option>
             </select></label>
             <label>Pack size<input type="number" min="1" required value={form.pack_size} onChange={(e) => setForm({ ...form, pack_size: Number(e.target.value) })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
             <label>Purchase rate<input type="number" step="0.01" required value={form.purchase_rate} onChange={(e) => setForm({ ...form, purchase_rate: Number(e.target.value) })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
             <label>Selling rate<input type="number" step="0.01" required value={form.sale_rate} onChange={(e) => setForm({ ...form, sale_rate: Number(e.target.value) })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
-            <label>Carton rate<input type="number" step="0.01" value={form.carton_rate} onChange={(e) => setForm({ ...form, carton_rate: Number(e.target.value) })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
+            <label>Pet rate<input type="number" step="0.01" value={form.carton_rate} onChange={(e) => setForm({ ...form, carton_rate: Number(e.target.value) })} style={{ width: '100%', height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} /></label>
             <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
               <button type="submit" style={{ height: 36, padding: '0 16px', borderRadius: 8, border: 0, background: 'linear-gradient(135deg,#a9364d,#762039)', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>{form.id ? 'Update' : 'Save'}</button>
               <button type="button" onClick={() => setForm(null)} style={{ height: 36, padding: '0 16px', borderRadius: 8, border: '1px solid #efdee1', background: '#fff', cursor: 'pointer' }}>Cancel</button>
@@ -112,7 +112,7 @@ export default function Products() {
             {products.map((p) => (
               <tr key={p.id} style={{ borderTop: '1px solid #efdee1' }}>
                 <td style={{ padding: 10 }}><b>{p.name}</b><div style={{ fontSize: 12, color: '#786a73' }}>{p.sku}</div></td>
-                <td style={{ padding: 10 }}>{p.unit === 'Carton' ? '1 unit' : p.pack_size + ' pcs'}</td>
+                <td style={{ padding: 10 }}>{p.unit === 'Carton' ? '1 Pet' : p.pack_size + ' pcs'}</td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{p.purchase_rate}</td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{p.sale_rate}</td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{p.wh}</td>

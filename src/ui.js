@@ -212,6 +212,9 @@ table.items td{padding:5px 6px}
 .catbar .input{height:40px;border-radius:10px;border-color:var(--line)}
 .catbar .btn,.catbar .btn.sm{height:40px;padding:0 16px;font-size:13px;border-radius:10px;border-color:var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--red)}
 .catbar .btn:hover,.catbar .btn.sm:hover{background:var(--red-soft);border-color:#f0dfe2;color:var(--red)}
+.rowline{align-items:center}
+.rowline .btn,.rowline .btn.sm{height:40px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;justify-content:center}
+.rowline .input{height:40px}
 .catsearch{position:relative;display:flex;align-items:center}
 .catsearch svg{position:absolute;left:11px;width:15px;height:15px;color:#94a3b8;pointer-events:none}
 .catsearch .input{padding-left:34px;width:240px}
@@ -448,7 +451,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=27" />
+<link rel="stylesheet" href="/styles.css?v=28" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>

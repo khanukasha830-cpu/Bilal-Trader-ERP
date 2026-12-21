@@ -144,7 +144,8 @@ table.items td{padding:5px 6px}
 .tabs a:hover{background:#f4f6f9;color:var(--ink)}
 .tabs a.on{background:var(--red-soft);color:var(--red);font-weight:700}
 .tabs a.on:hover{background:var(--red-soft);color:var(--red)}
-.input{height:38px;border:1px solid #cbd5e1;border-radius:9px;padding:0 12px;font-size:12.5px;font-family:inherit;background:#fff;color:var(--ink);min-width:0;outline:none}
+.input{height:40px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:13px;font-family:inherit;background:#fff;color:var(--ink);min-width:0;outline:none}
+.input:focus{border-color:#e5c3c9;box-shadow:0 0 0 3px rgba(165,44,67,.08)}
 .input:focus{border-color:var(--red);box-shadow:0 0 0 3px rgba(165,44,67,.12)}
 .filters{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 .filters .field{width:170px}
@@ -208,9 +209,12 @@ table.items td{padding:5px 6px}
 .cathead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:16px 18px 12px}
 .cathead h3{font-size:16px;font-weight:700;margin-right:auto;white-space:nowrap}
 .catbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.catbar .input{height:40px;border-radius:10px;border-color:var(--line)}
+.catbar .btn,.catbar .btn.sm{height:40px;padding:0 16px;font-size:13px;border-radius:10px;border-color:var(--line);display:inline-flex;align-items:center;justify-content:center;color:var(--red)}
+.catbar .btn:hover,.catbar .btn.sm:hover{background:var(--red-soft);border-color:#f0dfe2;color:var(--red)}
 .catsearch{position:relative;display:flex;align-items:center}
 .catsearch svg{position:absolute;left:11px;width:15px;height:15px;color:#94a3b8;pointer-events:none}
-.catsearch .input{padding-left:33px;width:230px}
+.catsearch .input{padding-left:34px;width:240px}
 .catbar select.input{min-width:140px;padding-right:8px;cursor:pointer}
 .catcount{font-size:12.5px;font-weight:650;color:#475569;white-space:nowrap;padding-left:6px}
 .catfoot{padding:12px 18px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
@@ -444,7 +448,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=26" />
+<link rel="stylesheet" href="/styles.css?v=27" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23a52c43'/><text x='50' y='68' font-size='52' font-family='Arial' font-weight='bold' text-anchor='middle' fill='white'>C</text></svg>" />
 </head>
 <body>

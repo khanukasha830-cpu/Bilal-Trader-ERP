@@ -535,6 +535,8 @@ const NAV = [
     ['/inventory', 'Inventory & Stock', 'inventory'],
     ['/customers', 'Customers & Area', 'customers'],
     ['/vans', 'Vans & Salesmen', 'vans'],
+    ['/staff', 'Staff & Payroll', 'vans'],
+    ['/maintenance', 'Vehicle Maintenance', 'vans'],
   ]],
   ['Distribution', [
     ['/issuance', 'Morning Issuance', 'issuance'],
@@ -544,6 +546,7 @@ const NAV = [
   ]],
   ['Finance', [
     ['/recovery', 'Credit & Recovery', 'recovery'],
+    ['/claims', 'Company Claims', 'recovery'],
     ['/accounts', 'Accounts & Finance', 'accounts'],
     ['/reports', 'Reports', 'reports'],
   ]],
@@ -552,8 +555,8 @@ const NAV = [
 
 const ALLOWED = {
   salesman: ['/', '/spot-sales', '/settlement', '/recovery'],
-  accountant: ['/', '/products', '/inventory', '/customers', '/spot-sales', '/settlement', '/recovery', '/accounts', '/reports', '/vans'],
-  manager: ['/', '/products', '/inventory', '/customers', '/vans', '/issuance', '/pos', '/spot-sales', '/settlement', '/recovery', '/reports'],
+  accountant: ['/', '/products', '/inventory', '/customers', '/spot-sales', '/settlement', '/recovery', '/accounts', '/reports', '/vans', '/staff', '/maintenance', '/claims'],
+  manager: ['/', '/products', '/inventory', '/customers', '/vans', '/staff', '/maintenance', '/claims', '/issuance', '/pos', '/spot-sales', '/settlement', '/recovery', '/reports'],
   admin: null,
 };
 
@@ -591,7 +594,7 @@ function initials(name = '') {
   return (p.length > 1 ? p[0][0] + p[p.length - 1][0] : (p[0] || 'U').slice(0, 2)).toUpperCase();
 }
 
-const HERO_ICON = { '/': 'reports', '/products': 'products', '/inventory': 'inventory', '/customers': 'customers', '/vans': 'vans', '/issuance': 'issuance', '/pos': 'pos', '/spot-sales': 'spot', '/settlement': 'settlement', '/recovery': 'recovery', '/accounts': 'accounts', '/reports': 'reports', '/admin': 'admin', '/alerts': 'bell', '/search': 'search' };
+const HERO_ICON = { '/': 'reports', '/products': 'products', '/inventory': 'inventory', '/customers': 'customers', '/vans': 'vans', '/staff': 'vans', '/maintenance': 'vans', '/claims': 'recovery', '/issuance': 'issuance', '/pos': 'pos', '/spot-sales': 'spot', '/settlement': 'settlement', '/recovery': 'recovery', '/accounts': 'accounts', '/reports': 'reports', '/admin': 'admin', '/alerts': 'bell', '/search': 'search' };
 
 export function layout({ user, active, title, subtitle = '', actions = '', children, ok = '', err = '', hero = true, heroIcon = '' }) {
   const hi = heroIcon || HERO_ICON[active] || 'reports';
@@ -610,7 +613,7 @@ export function layout({ user, active, title, subtitle = '', actions = '', child
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/styles.css?v=38" />
+<link rel="stylesheet" href="/styles.css?v=39" />
 </head>
 <body>
 <div class="app">

@@ -1,5 +1,5 @@
 import { html, raw } from 'hono/html';
-import { q, one, run, r2, postJournal, addStock, logAction, todayPK, shiftDate, partyBalance, stockValue } from '../db.js';
+import { q, one, run, r2, postJournal, addStock, addBatchStock, batchStockQty, getOrCreateBatch, logAction, todayPK, shiftDate, partyBalance, stockValue } from '../db.js';
 import { num, money, amount, niceDate, assignmentFor, backWith, customerAging } from '../lib.js';
 import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, moneyCell, statusBadge, iconSvg } from '../ui.js';
 
@@ -56,10 +56,10 @@ export function masterRoutes(app) {
         ${field('SKU / Code', 'sku', { value: editing?.sku || '', required: true, placeholder: 'CN-1500' })}
         ${field('Product Name', 'name', { value: editing?.name || '', required: true, placeholder: 'Cola Next 1.5L' })}
         ${field('Category', 'category', { value: editing?.category || '', placeholder: 'Cola' })}
-        ${selectField('Unit', 'unit', [['Bottle', 'Bottle'], ['Pack', 'Pack'], ['Carton', 'Pet']], { selected: editing?.unit || 'Bottle' })}
-        ${field('Bottles / Pack', 'pack_size', { type: 'number', value: editing?.pack_size ?? 24, min: 1, required: true })}
+        ${selectField('Unit', 'unit', [['Bottle', 'Bottle'], ['Pet', 'Pet']], { selected: (editing?.unit === 'Carton' || editing?.unit === 'Pack') ? 'Pet' : (editing?.unit || 'Bottle') })}
+        ${field('Bottles / Pet', 'pack_size', { type: 'number', value: editing?.pack_size ?? 6, min: 1, required: true })}
         ${field('Purchase Rate (cost)', 'purchase_rate', { type: 'number', step: '0.01', value: editing?.purchase_rate ?? '', required: true })}
-        ${field('Selling Rate', 'sale_rate', { type: 'number', step: '0.01', value: editing?.sale_rate ?? '', required: true })}
+        ${field('Bottle Rate', 'sale_rate', { type: 'number', step: '0.01', value: editing?.sale_rate ?? '', required: true })}
         ${field('Pet Rate', 'carton_rate', { type: 'number', step: '0.01', value: editing?.carton_rate ?? 0 })}
       </div>
       <div class="formfoot">
@@ -70,7 +70,7 @@ export function masterRoutes(app) {
 
     const rows = products.map((p) => html`<tr>
       <td><div class="prodcell"><span class="picon ${productTone(p)}">${raw(iconSvg('bottle'))}</span><div><b>${p.name}</b><div class="small muted">${p.sku}</div></div></div></td>
-      <td>${p.unit === 'Carton' ? '1 Pet' : `${amount(p.pack_size)} pcs`}</td>
+      <td>${amount(p.pack_size)} bottles / pet</td>
       <td class="num mono">${amount(p.purchase_rate)}</td>
       <td class="num mono">${amount(p.sale_rate)}</td>
       <td class="num mono">${amount(p.carton_rate)}</td>
@@ -160,8 +160,9 @@ export function masterRoutes(app) {
       return backWith(c, '/products', 'ok', 'Product updated.');
     }
     try {
-      await run(c.env, `INSERT INTO products (sku, name, category, unit, pack_size, purchase_rate, sale_rate, carton_rate, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)`,
-        String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), new Date().toISOString());
+      const cid = c.get('companyId') || 1;
+      await run(c.env, `INSERT INTO products (company_id, sku, name, category, unit, pack_size, purchase_rate, sale_rate, carton_rate, active, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+        cid, String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), new Date().toISOString());
     } catch {
       return backWith(c, '/products', 'err', 'This SKU already exists.');
     }
@@ -248,8 +249,9 @@ export function masterRoutes(app) {
       return c.json({ ok: true, id });
     }
     try {
-      await run(c.env, `INSERT INTO products (sku, name, category, unit, pack_size, purchase_rate, sale_rate, carton_rate, active, created_at) VALUES (?,?,?,?,?,?,?,?,1,?)`,
-        String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), new Date().toISOString());
+      const cid = c.get('companyId') || 1;
+      await run(c.env, `INSERT INTO products (company_id, sku, name, category, unit, pack_size, purchase_rate, sale_rate, carton_rate, active, created_at) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+        cid, String(b.sku).trim(), String(b.name).trim(), b.category || '', b.unit || 'Bottle', num(b.pack_size, 1), num(b.purchase_rate), num(b.sale_rate), num(b.carton_rate), new Date().toISOString());
     } catch {
       return c.json({ error: 'This SKU already exists.' }, 400);
     }
@@ -291,10 +293,50 @@ export function masterRoutes(app) {
     const adj = await q(c.env, `SELECT a.*, p.name FROM stock_adjustments a JOIN products p ON p.id = a.product_id
       ORDER BY a.date DESC, a.id DESC LIMIT 15`);
 
+    const batchStockRows = await q(c.env, `SELECT b.id AS batch_id, p.sku, p.name, b.batch_number, b.expiry_date,
+        COALESCE(SUM(CASE WHEN sb.loc_type='warehouse' THEN sb.qty END),0) AS wh_qty,
+        COALESCE(SUM(CASE WHEN sb.loc_type='van' THEN sb.qty END),0) AS van_qty
+      FROM batches b JOIN products p ON p.id = b.product_id
+      LEFT JOIN stock_batches sb ON sb.batch_id = b.id
+      GROUP BY b.id ORDER BY p.name, b.expiry_date, b.batch_number`);
+
+    const returnBatches = await q(c.env, `SELECT b.id AS batch_id, p.id AS product_id, p.name AS product_name, p.sku, b.batch_number, b.expiry_date,
+        COALESCE(SUM(CASE WHEN sb.loc_type='warehouse' THEN sb.qty END),0) AS wh_qty
+      FROM batches b JOIN products p ON p.id = b.product_id
+      LEFT JOIN stock_batches sb ON sb.batch_id = b.id
+      GROUP BY b.id HAVING wh_qty > 0 ORDER BY p.name, b.batch_number`);
+
     const suppliers = await q(c.env, 'SELECT * FROM suppliers ORDER BY name');
     const warehouses = await q(c.env, 'SELECT * FROM warehouses ORDER BY id');
 
     const tabLink = (key, label, ic) => html`<a href="/inventory?tab=${key}" class="${tab === key ? 'on' : ''}">${raw(iconSvg(ic))}<span>${label}</span></a>`;
+
+    const purchaseReturnTab = html`<section class="panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('recovery'))}</div><div><h2>Purchase Return to Manufacturer</h2><p>Return faulty stock to supplier/manufacturer</p></div></div>
+      <form method="post" action="/inventory/purchase-return">
+        <div class="pf-row r1" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+          <div class="pf-field"><label>Date</label><input class="control" type="date" name="date" value="${today}" /></div>
+          <div class="pf-field"><label>Supplier</label><select class="control" name="supplier_id">${suppliers.map((s) => html`<option value="${s.id}">${s.name}</option>`)}</select></div>
+          <div class="pf-field"><label>Batch (warehouse stock)</label><select class="control" name="batch_id">${returnBatches.map((b) => html`<option value="${b.batch_id}">${b.product_name} · ${b.batch_number || 'no batch'} · qty ${amount(b.wh_qty)}</option>`)}</select></div>
+          <div class="pf-field"><label>Qty</label><input class="control" type="number" min="0" step="1" name="qty" value="0" /></div>
+        </div>
+        <div class="pf-row r1" style="grid-template-columns:1fr">
+          <div class="pf-field"><label>Reason</label><input class="control" type="text" name="reason" placeholder="Defective bottles..." /></div>
+        </div>
+        <div class="form-footer"><button class="primary recv-btn" type="submit">${raw(iconSvg('plus'))} Create Purchase Return</button></div>
+      </form>
+    </section>`;
+
+    const batchStockTable = html`<section class="panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('reports'))}</div><div><h2>Batch-wise Stock</h2><p>Stock quantities by batch and location</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['SKU', 'Product', 'Batch', 'Expiry', ['Warehouse Qty', 'num'], ['Van Qty', 'num']])}</thead>
+        <tbody>${batchStockRows.length ? batchStockRows.map((b) => html`<tr>
+          <td class="mono">${b.sku}</td><td>${b.name}</td>
+          <td class="mono">${b.batch_number || '-'}</td><td>${b.expiry_date || '-'}</td>
+          <td class="num mono">${amount(b.wh_qty)}</td><td class="num mono">${amount(b.van_qty)}</td>
+        </tr>`) : emptyRow(6, 'No batch stock yet. Receive stock with batch numbers to track batches.')}
+      </tbody></table></div>
+    </section>`;
 
     const stockStatus = (wh) => {
       const w = num(wh);
@@ -354,7 +396,10 @@ export function masterRoutes(app) {
         ${pfField('Warehouse', html`<select class="control" name="warehouse_id" required>${whOptions.map(([v, l]) => html`<option value="${v}" ${String(v) === '1' ? raw('selected') : ''}>${l}</option>`)}</select>`)}
         ${pfField('Product', pfProduct(0), true)}
         ${pfField('Qty', html`<input class="control" type="number" step="0.01" min="0" name="items[0][qty]" value="0" />`, true)}
+        ${pfField('Free / Bonus', html`<input class="control" type="number" step="1" min="0" name="items[0][free_qty]" value="0" />`)}
         ${pfField('Rate', pfMoney(0, '0.00'))}
+        ${pfField('Batch No.', html`<input class="control" type="text" name="items[0][batch_number]" placeholder="B-001" />`)}
+        ${pfField('Expiry', html`<input class="control" type="date" name="items[0][expiry_date]" />`)}
       </div>
       <div id="pfExtra"></div>
       <div class="form-footer">
@@ -365,7 +410,10 @@ export function masterRoutes(app) {
         <div></div>
         <div class="pf-field">${pfProduct('__i__')}</div>
         <div class="pf-field"><input class="control" type="number" step="0.01" min="0" name="items[__i__][qty]" value="0" /></div>
+        <div class="pf-field"><input class="control" type="number" step="1" min="0" name="items[__i__][free_qty]" value="0" /></div>
         <div class="pf-field">${pfMoney('__i__', '0.00')}</div>
+        <div class="pf-field"><input class="control" type="text" name="items[__i__][batch_number]" placeholder="B-001" /></div>
+        <div class="pf-field"><input class="control" type="date" name="items[__i__][expiry_date]" /></div>
         <button type="button" class="line-remove" title="Remove line" aria-label="Remove line" onclick="this.closest('.pf-row').remove()">×</button>
       </div></template>
     </form>`;
@@ -374,7 +422,7 @@ export function masterRoutes(app) {
       <div class="pf-row r1">
         ${pfField('Date', html`<input class="control" type="date" name="date" value="${today}" required />`, true)}
         ${pfField('Product', html`<select class="control" name="product_id" required><option value="">Select product</option>${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select>`, true)}
-        ${pfField('Type', html`<select class="control" name="type" required><option value="return">Stock Return (increase)</option><option value="damage">Damaged Stock (decrease)</option><option value="adjustment">Adjustment (+/-)</option></select>`, true)}
+        ${pfField('Type', html`<select class="control" name="type" required><option value="return">Stock Return (increase)</option><option value="damage">Damaged Stock (decrease)</option><option value="leakage">Leakage (decrease, company comp 0.5%)</option><option value="wastage">Wastage (decrease)</option><option value="batch_fault">Batch Fault (pending, no stock change)</option><option value="adjustment">Adjustment (+/-)</option></select>`, true)}
         ${pfField('Quantity', html`<input class="control" type="number" step="0.01" name="qty" placeholder="0" required />`, true)}
       </div>
       <div class="pf-row r2">
@@ -406,7 +454,7 @@ export function masterRoutes(app) {
         <td class="num">${p.lines}</td><td class="num mono">${money(p.total)}</td><td class="num mono">${money(p.paid)}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No records found.</b><span>Add a new purchase to see recent data here.</span></div></td></tr>`}</tbody></table></div>`;
 
     const adjTable = html`<div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Value', 'num'], 'Notes'])}</thead>
-      <tbody>${adj.length ? adj.map((a) => html`<tr><td>${niceDate(a.date)}</td><td>${a.name}</td><td>${badge(a.type, a.type === 'damage' ? 'bad' : 'info')}</td>
+      <tbody>${adj.length ? adj.map((a) => html`<tr><td>${niceDate(a.date)}</td><td>${a.name}</td><td>${badge(a.type, (a.type === 'damage' || a.type === 'leakage' || a.type === 'wastage') ? 'bad' : ((a.type === 'batch_fault' || a.type === 'baj_fault') ? 'warn' : 'info'))}</td>
         <td class="num mono">${amount(a.qty)}</td><td class="num mono">${money(a.value)}</td><td class="small muted">${a.notes || '-'}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No records found.</b><span>Post a return or damage entry to see recent data here.</span></div></td></tr>`}</tbody></table></div>`;
 
     const whList = [];
@@ -438,6 +486,8 @@ export function masterRoutes(app) {
     const body = tab === 'moves' ? movesTable
       : tab === 'purchase' ? purchaseTab
       : tab === 'adjust' ? adjustTab
+      : tab === 'batchstock' ? batchStockTable
+      : tab === 'purchasereturn' ? purchaseReturnTab
       : html`${stockTable}<div style="height:14px"></div><div class="small muted">Closing stock = opening + purchases + returns − issuance − sales − damages.</div>`;
 
     return c.html(layout({
@@ -446,11 +496,13 @@ export function masterRoutes(app) {
       hero: true, heroIcon: 'inventory',
       actions: html`<a class="btn primary" href="/inventory?tab=purchase">${raw(iconSvg('plus'))} Receive Stock</a>`.toString(),
       ok: c.req.query('ok'), err: c.req.query('err'),
-      children: html`<div class="tabs">${tabLink('stock', 'Stock Position', 'reports')}${tabLink('purchase', 'Purchase / Receive', 'box')}${tabLink('adjust', 'Returns & Damages', 'recovery')}${tabLink('moves', 'Stock Movements', 'issuance')}</div>
+      children: html`<div class="tabs">${tabLink('stock', 'Stock Position', 'reports')}${tabLink('batchstock', 'Batch Stock', 'reports')}${tabLink('purchase', 'Purchase / Receive', 'box')}${tabLink('purchasereturn', 'Purchase Return', 'recovery')}${tabLink('adjust', 'Returns & Damages', 'recovery')}${tabLink('moves', 'Stock Movements', 'issuance')}</div>
         ${tab === 'stock' ? html`        <div class="grid g4" style="margin-bottom:16px">
           ${stat('Warehouse Value', money(await stockValue(c.env, 'warehouse', 1)), '', '')}
           ${stat('Van Stock Value', money(await stockValue(c.env, 'van', 1) + await stockValue(c.env, 'van', 2) + await stockValue(c.env, 'van', 3) + await stockValue(c.env, 'van', 4)), '', '')}
           ${stat('Damaged This Month', money((await one(c.env, `SELECT COALESCE(SUM(value),0) v FROM stock_adjustments WHERE type='damage' AND date >= ?`, today.slice(0, 7) + '-01'))?.v || 0), '', 'red')}
+          ${stat('Leakage This Month', money((await one(c.env, `SELECT COALESCE(SUM(value),0) v FROM stock_adjustments WHERE type='leakage' AND date >= ?`, today.slice(0, 7) + '-01'))?.v || 0), '', 'red')}
+          ${stat('Baj Fault Pending', amount((await one(c.env, `SELECT COALESCE(SUM(qty),0) v FROM stock_adjustments WHERE type IN ('batch_fault','baj_fault')`))?.v || 0), 'bottles pending company replace', 'amber')}
           ${stat('Low Stock Alerts', String(stockRows.filter((s) => num(s.wh_qty) < 100).length), '', 'red')}
         </div>` : ''}
         ${html`${body}`}`,
@@ -470,20 +522,27 @@ export function masterRoutes(app) {
       const i = m[1];
       const pid = num(b[`items[${i}][product_id]`]);
       const qn = num(b[`items[${i}][qty]`]);
+      const freeQty = Math.max(0, num(b[`items[${i}][free_qty]`]));
       const rate = num(b[`items[${i}][rate]`]);
-      if (pid && qn > 0) rows.push({ pid, qty: qn, rate, amt: r2(qn * rate) });
+      const batch = String(b[`items[${i}][batch_number]`] || '').trim();
+      const expiry = String(b[`items[${i}][expiry_date]`] || '').trim();
+      if (pid && (qn > 0 || freeQty > 0)) rows.push({ pid, qty: qn, freeQty, rate, amt: r2(qn * rate), batch, expiry });
     }
     if (!rows.length) return backWith(c, '/inventory?tab=purchase', 'err', 'Add at least one product with quantity.');
     const total = r2(rows.reduce((t, r) => t + r.amt, 0));
     const paid = Math.min(r2(num(b.paid)), total);
+    const cid = c.get('companyId') || 1;
     const purchaseId = (await run(c.env,
-      'INSERT INTO purchases (date, supplier_id, invoice_no, total, paid, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
-      date, num(b.supplier_id) || null, b.invoice_no || '', total, paid, '', c.get('user').id, new Date().toISOString())).meta.last_row_id;
+      'INSERT INTO purchases (company_id, date, supplier_id, invoice_no, total, paid, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      cid, date, num(b.supplier_id) || null, b.invoice_no || '', total, paid, '', c.get('user').id, new Date().toISOString())).meta.last_row_id;
     for (const r of rows) {
-      await run(c.env, 'INSERT INTO purchase_items (purchase_id, product_id, qty, rate, amount) VALUES (?,?,?,?,?)', purchaseId, r.pid, r.qty, r.rate, r.amt);
-      await addStock(c.env, r.pid, 'warehouse', whId, r.qty);
-      await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, ref_id, narration, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        date, r.pid, 'warehouse', whId, r.qty, r.rate, r.amt, 'purchase', 'purchase', purchaseId, 'Stock received', c.get('user').id, new Date().toISOString());
+      const batchId = await getOrCreateBatch(c.env, r.pid, r.batch, r.expiry, num(b.supplier_id) || null, purchaseId);
+      const totalStockIn = r2(r.qty + r.freeQty);
+      await run(c.env, 'INSERT INTO purchase_items (purchase_id, product_id, qty, free_qty, rate, amount, batch_number, expiry_date, batch_id) VALUES (?,?,?,?,?,?,?,?,?)', purchaseId, r.pid, r.qty, r.freeQty, r.rate, r.amt, r.batch || null, r.expiry || null, batchId);
+      await addStock(c.env, r.pid, 'warehouse', whId, totalStockIn);
+      await addBatchStock(c.env, batchId, 'warehouse', whId, totalStockIn);
+      await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, ref_id, narration, batch_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        date, r.pid, 'warehouse', whId, totalStockIn, r.rate, r.amt, 'purchase', 'purchase', purchaseId, r.freeQty > 0 ? `Stock received (+${r.freeQty} free)` : 'Stock received', batchId, c.get('user').id, new Date().toISOString());
     }
     const lines = [
       { account: '1200', debit: total },
@@ -498,14 +557,52 @@ export function masterRoutes(app) {
     return backWith(c, '/inventory?tab=purchase', 'ok', `Stock received. Value ${money(total)}.`);
   });
 
+  app.post('/inventory/purchase-return', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const date = String(b.date || todayPK());
+    const batchId = num(b.batch_id);
+    const qty = num(b.qty);
+    if (!batchId || qty <= 0) return backWith(c, '/inventory?tab=purchasereturn', 'err', 'Select a batch and quantity.');
+    const batch = await one(c.env, 'SELECT * FROM batches WHERE id = ?', batchId);
+    if (!batch) return backWith(c, '/inventory?tab=purchasereturn', 'err', 'Batch not found.');
+    const avail = await batchStockQty(c.env, batchId, 'warehouse', 1);
+    if (qty > avail) return backWith(c, '/inventory?tab=purchasereturn', 'err', `Not enough stock. Available: ${avail}.`);
+    const rate = num(batch.purchase_rate || 0) || 0;
+    // get product rate
+    const prod = await one(c.env, 'SELECT purchase_rate FROM products WHERE id = ?', batch.product_id);
+    const pr = num(prod?.purchase_rate);
+    const amountVal = r2(qty * pr);
+    await addBatchStock(c.env, batchId, 'warehouse', 1, -qty);
+    await addStock(c.env, batch.product_id, 'warehouse', 1, -qty);
+    const prId = (await run(c.env, 'INSERT INTO purchase_returns (date, supplier_id, product_id, batch_id, qty, rate, amount, reason, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      date, num(b.supplier_id) || null, batch.product_id, batchId, qty, pr, amountVal, b.reason || '', c.get('user').id, new Date().toISOString())).meta.last_row_id;
+    await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, ref_id, narration, batch_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      date, batch.product_id, 'warehouse', 1, -qty, pr, amountVal, 'purchase_return', 'purchase_return', prId, 'Returned to manufacturer', batchId, c.get('user').id, new Date().toISOString());
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'purchase.return', `Return #${prId} qty ${qty}`);
+    return backWith(c, '/inventory?tab=purchasereturn', 'ok', `Purchase return created. Qty ${qty} removed from stock.`);
+  });
+
   app.post('/inventory/adjust', async (c) => {
     const denied = guard(c);
     if (denied) return denied;
     const b = await c.req.parseBody();
     const type = String(b.type);
+    const isBajFault = type === 'batch_fault' || type === 'baj_fault';
+    const date = String(b.date || todayPK());
+    const month = date.slice(0, 7);
+    // Month locking: closed months cannot accept new leakage entries
+    if (type === 'leakage') {
+      const monthStatus = await one(c.env, 'SELECT status FROM leakage_months WHERE month = ?', month);
+      if (monthStatus && monthStatus.status === 'closed') {
+        return backWith(c, '/inventory?tab=adjust', 'err', `Month ${month} is closed/locked. Leakage for closed months cannot be changed.`);
+      }
+    }
     let qn = num(b.qty);
     if (type === 'return') qn = Math.abs(qn);
-    if (type === 'damage') qn = -Math.abs(qn);
+    if (type === 'damage' || type === 'leakage' || type === 'wastage') qn = -Math.abs(qn);
+    if (isBajFault) qn = num(b.qty); // keep sign: + pending, - cleared
     if (!qn) return backWith(c, '/inventory?tab=adjust', 'err', 'Quantity cannot be zero.');
     const locType = b.loc_type === 'van' ? 'van' : 'warehouse';
     const locId = locType === 'van' ? num(b.van_id) : num(b.warehouse_id, 1);
@@ -513,22 +610,23 @@ export function masterRoutes(app) {
     const product = await one(c.env, 'SELECT * FROM products WHERE id = ?', num(b.product_id));
     if (!product) return backWith(c, '/inventory?tab=adjust', 'err', 'Product not found.');
     const value = r2(Math.abs(qn) * num(product.purchase_rate));
-    const date = String(b.date || todayPK());
 
-    await addStock(c.env, product.id, locType, locId, qn);
+    if (!isBajFault) {
+      await addStock(c.env, product.id, locType, locId, qn);
+      await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, narration, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        date, product.id, locType, locId, qn, product.purchase_rate, value, type, 'adjustment', b.notes || '', c.get('user').id, new Date().toISOString());
+      await postJournal(c.env, {
+        date, refType: 'adjustment', narration: `${type} - ${product.name} (${qn})`,
+        lines: qn > 0
+          ? [{ account: locType === 'van' ? '1150' : '1200', partyType: locType === 'van' ? 'van' : null, partyId: locType === 'van' ? locId : null, debit: value },
+             { account: '6030', credit: value }]
+          : [{ account: '6030', debit: value },
+             { account: locType === 'van' ? '1150' : '1200', partyType: locType === 'van' ? 'van' : null, partyId: locType === 'van' ? locId : null, credit: value }],
+        userId: c.get('user').id,
+      });
+    }
     await run(c.env, 'INSERT INTO stock_adjustments (date, product_id, loc_type, loc_id, type, qty, rate, value, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       date, product.id, locType, locId, type, qn, product.purchase_rate, value, b.notes || '', c.get('user').id, new Date().toISOString());
-    await run(c.env, `INSERT INTO stock_moves (date, product_id, loc_type, loc_id, qty, rate, value, type, ref_type, narration, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      date, product.id, locType, locId, qn, product.purchase_rate, value, type, 'adjustment', b.notes || '', c.get('user').id, new Date().toISOString());
-    await postJournal(c.env, {
-      date, refType: 'adjustment', narration: `${type} - ${product.name} (${qn})`,
-      lines: qn > 0
-        ? [{ account: locType === 'van' ? '1150' : '1200', partyType: locType === 'van' ? 'van' : null, partyId: locType === 'van' ? locId : null, debit: value },
-           { account: '6030', credit: value }]
-        : [{ account: '6030', debit: value },
-           { account: locType === 'van' ? '1150' : '1200', partyType: locType === 'van' ? 'van' : null, partyId: locType === 'van' ? locId : null, credit: value }],
-      userId: c.get('user').id,
-    });
     await logAction(c.env, c.get('user').id, c.get('user').username, `stock.${type}`, `${product.name} qty ${qn}`);
     return backWith(c, '/inventory?tab=adjust', 'ok', 'Stock adjustment posted.');
   });

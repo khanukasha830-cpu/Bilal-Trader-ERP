@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { ensureSchema } from './db.js';
+import { ensureSchema, q } from './db.js';
 import { loadUser } from './auth.js';
 import { CSS, canSee } from './ui.js';
 import { coreRoutes } from './pages/core.js';
@@ -43,7 +43,27 @@ app.use('*', async (c, next) => {
 
   const user = await loadUser(c);
   if (!user) return c.redirect('/login');
+  const companies = await q(c.env, 'SELECT * FROM companies WHERE active = 1 ORDER BY id');
+  const cookieStr = c.req.header('cookie') || '';
+  const mCo = cookieStr.match(/(?:^|;\s*)bt_company=(\d+)/);
+  const reqCo = mCo ? Number(mCo[1]) : 0;
+  const activeCo = companies.find((co) => co.id === reqCo) || companies[0] || { id: 1, name: 'Cola Next', code: 'CN' };
+  user._companyId = activeCo.id;
+  user._companies = companies;
+  c.set('companyId', activeCo.id);
+  c.set('companies', companies);
   c.set('user', user);
+
+  if (path === '/company/switch' && c.req.method === 'POST') {
+    const b = await c.req.parseBody();
+    const cid = Number(b.company_id) || 1;
+    const valid = companies.find((co) => co.id === cid) ? cid : activeCo.id;
+    c.header('Set-Cookie', `bt_company=${valid}; Path=/; Max-Age=2592000; SameSite=Lax`);
+    const ref = c.req.header('referer');
+    let dest = '/';
+    if (ref) { try { dest = new URL(ref).pathname + new URL(ref).search; } catch {} }
+    return c.redirect(dest);
+  }
 
   if (c.req.method === 'POST') {
     const origin = c.req.header('origin');

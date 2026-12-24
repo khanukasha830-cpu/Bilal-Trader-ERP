@@ -36,16 +36,30 @@ export async function assignmentFor(env, date, vanId) {
   );
 }
 
-export async function getIssuance(env, date, vanId) {
-  const head = await one(env, 'SELECT * FROM issuances WHERE date = ? AND van_id = ?', date, vanId);
+export async function getIssuance(env, date, vanId, issuanceId = 0) {
+  const head = issuanceId > 0
+    ? await one(env, 'SELECT * FROM issuances WHERE id = ?', issuanceId)
+    : (await one(env, `SELECT i.* FROM issuances i WHERE i.date = ? AND i.van_id = ?
+        AND NOT EXISTS(SELECT 1 FROM settlements st WHERE st.issuance_id = i.id)
+        ORDER BY i.id ASC LIMIT 1`, date, vanId)
+      || await one(env, 'SELECT * FROM issuances WHERE date = ? AND van_id = ? ORDER BY id DESC LIMIT 1', date, vanId));
   if (!head) return null;
   head.items = await q(
     env,
-    `SELECT ii.*, p.name, p.sku, p.purchase_rate FROM issuance_items ii
-     JOIN products p ON p.id = ii.product_id WHERE ii.issuance_id = ? ORDER BY p.name`,
+    `SELECT ii.product_id, SUM(ii.qty) AS qty, ii.rate, ii.batch_id, p.name, p.sku, p.purchase_rate FROM issuance_items ii
+     JOIN products p ON p.id = ii.product_id WHERE ii.issuance_id = ? GROUP BY ii.product_id ORDER BY p.name`,
     head.id
   );
   return head;
+}
+
+export async function getIssuancesForVan(env, date, vanId) {
+  return await q(
+    env,
+    `SELECT i.*, (SELECT st.id FROM settlements st WHERE st.issuance_id = i.id LIMIT 1) AS settlement_id
+     FROM issuances i WHERE i.date = ? AND i.van_id = ? ORDER BY i.id ASC`,
+    date, vanId
+  );
 }
 
 export async function nextNo(env, table, prefix, date) {

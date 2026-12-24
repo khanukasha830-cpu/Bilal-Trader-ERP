@@ -96,9 +96,11 @@ export function financeRoutes(app) {
     const bal = await one(c.env, `SELECT COALESCE(SUM(debit-credit),0) AS bal FROM journal_lines WHERE account_code='1100' AND party_type='customer' AND party_id=?`, cid);
     if (amt > num(bal?.bal) + 0.01) return backWith(c, '/recovery', 'err', `Amount is more than outstanding (${money(bal?.bal || 0)}).`);
     const date = String(b.date || todayPK());
+    if (c.get('user').role !== 'admin' && date < todayPK()) return backWith(c, '/recovery', 'err', 'Only Admin can backdate entries.');
     const mode = b.mode === 'bank' ? 'bank' : 'cash';
-    const payId = (await run(c.env, 'INSERT INTO payments (date, customer_id, amount, mode, ref, notes, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      date, cid, amt, mode, b.ref || '', 'Recovery receipt', 'recovery', c.get('user').id, new Date().toISOString())).meta.last_row_id;
+    const companyId = c.get('companyId') || 1;
+    const payId = (await run(c.env, 'INSERT INTO payments (company_id, date, customer_id, amount, mode, ref, notes, source, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      companyId, date, cid, amt, mode, b.ref || '', 'Recovery receipt', 'recovery', c.get('user').id, new Date().toISOString())).meta.last_row_id;
     await postJournal(c.env, {
       date, refType: 'receipt', refId: payId, narration: `Recovery receipt R-${payId}`,
       lines: [{ account: mode === 'bank' ? '1010' : '1000', debit: amt },
@@ -277,6 +279,7 @@ export function financeRoutes(app) {
     const b = await c.req.parseBody();
     const amt = r2(num(b.amount));
     const date = String(b.date || todayPK());
+    if (c.get('user').role !== 'admin' && date < todayPK()) return backWith(c, '/recovery', 'err', 'Only Admin can backdate entries.');
     if (amt <= 0) return backWith(c, '/accounts?tab=vouchers', 'err', 'Enter a valid amount.');
     const modeAcc = b.mode === 'bank' ? '1010' : '1000';
     const kind = String(b.kind);
@@ -329,5 +332,314 @@ export function financeRoutes(app) {
     const expense = r2(balances.filter((b) => b.type === 'expense').reduce((t, b) => t + num(b.debit) - num(b.credit), 0));
     const profit = r2(income - expense);
     return c.json({ balances, accounts, cashBal, bankBal, income, expense, profit });
+  });
+
+  // ---------------- VEHICLE MAINTENANCE ----------------
+  app.get('/maintenance', async (c) => {
+    const user = c.get('user');
+    const vans = await q(c.env, 'SELECT * FROM vans WHERE active = 1 ORDER BY number');
+    const list = await q(c.env, `SELECT m.*, v.number AS van_number FROM vehicle_maintenance m
+      LEFT JOIN vans v ON v.id = m.van_id ORDER BY m.date DESC, m.id DESC LIMIT 50`);
+    const total = r2(list.reduce((t, x) => t + num(x.amount), 0));
+
+    return c.html(layout({
+      user, active: '/maintenance', title: 'Vehicle Maintenance',
+      subtitle: 'Track van repairs, service, oil change, tyres and maintenance expenses',
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      children: html`
+        <div class="grid g23">
+          ${card('Maintenance History', html`<table class="table">
+            <thead>${tableHead(['Date', 'Van', 'Category', 'Mode', 'Notes', ['Amount', 'num']])}</thead>
+            <tbody>${list.length ? list.map((m) => html`<tr>
+              <td>${niceDate(m.date)}</td><td><b>${m.van_number || '-'}</b></td>
+              <td>${m.category || '-'}</td><td>${badge(m.mode || 'cash', 'mute')}</td>
+              <td class="small muted">${m.notes || '-'}</td><td class="num mono">${money(m.amount)}</td>
+            </tr>`) : emptyRow(6, 'No maintenance entries yet.')}</tbody>
+            <tfoot><tr><td colspan="5">Total Recorded</td><td class="num mono">${money(total)}</td></tr></tfoot>
+          </table>`, { tight: true })}
+          ${card('Add Vehicle Maintenance', html`<form method="post" action="/maintenance">
+            <div class="grid">
+              ${field('Date', 'date', { type: 'date', value: todayPK(), required: true })}
+              ${selectField('Van', 'van_id', vans.map((v) => [v.id, v.number]), { blank: 'Select van', required: true })}
+              ${selectField('Category', 'category', [
+                ['Oil Change / Service', 'Oil Change / Service'],
+                ['Tyre / Brake', 'Tyre / Brake'],
+                ['Engine / Mechanical', 'Engine / Mechanical'],
+                ['Body / Wash', 'Body / Wash'],
+                ['Other Maintenance', 'Other Maintenance'],
+              ], { selected: 'Oil Change / Service' })}
+              ${field('Amount (Rs)', 'amount', { type: 'number', step: '0.01', min: '1', required: true })}
+              ${selectField('Paid From', 'mode', [['cash', 'Cash'], ['bank', 'Bank']], { selected: 'cash' })}
+              ${field('Notes', 'notes', { placeholder: 'Workshop / bill details' })}
+            </div>
+            <div class="formfoot"><button class="btn primary" type="submit">Save Maintenance</button></div>
+          </form>`, { hint: 'Posts automatically to 6040 · Vehicle Maintenance' })}
+        </div>`,
+    }));
+  });
+
+  app.post('/maintenance', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const date = String(b.date || todayPK());
+    if (c.get('user').role !== 'admin' && date < todayPK()) return backWith(c, '/recovery', 'err', 'Only Admin can backdate entries.');
+    const vanId = num(b.van_id);
+    const amt = r2(num(b.amount));
+    if (!vanId || amt <= 0) return backWith(c, '/maintenance', 'err', 'Select a van and enter a valid amount.');
+    const mode = b.mode === 'bank' ? 'bank' : 'cash';
+    const cat = String(b.category || 'Maintenance');
+    const notes = String(b.notes || '');
+    const now = new Date().toISOString();
+    const id = (await run(c.env, 'INSERT INTO vehicle_maintenance (date, van_id, category, amount, mode, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      date, vanId, cat, amt, mode, notes, c.get('user').id, now)).meta.last_row_id;
+    await run(c.env, 'INSERT INTO expenses (date, van_id, category, amount, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?)',
+      date, vanId, `maintenance:${cat}`, amt, notes || `Maintenance #${id}`, c.get('user').id, now);
+    await postJournal(c.env, {
+      date, refType: 'maintenance', refId: id, narration: `Vehicle maintenance (${cat}) #${id}`,
+      lines: [
+        { account: '6040', partyType: 'van', partyId: vanId, debit: amt },
+        { account: mode === 'bank' ? '1010' : '1000', credit: amt },
+      ], userId: c.get('user').id,
+    });
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'maintenance.create', `Van #${vanId} ${cat} ${money(amt)}`);
+    return backWith(c, '/maintenance', 'ok', `Maintenance saved (${money(amt)}).`);
+  });
+
+  // ---------------- COMPANY CLAIMS ----------------
+  app.get('/claims', async (c) => {
+    const user = c.get('user');
+    const suppliers = await q(c.env, 'SELECT * FROM suppliers ORDER BY name');
+    const list = await q(c.env, `SELECT cl.*, s.name AS supplier_name FROM claims cl
+      LEFT JOIN suppliers s ON s.id = cl.supplier_id ORDER BY cl.date DESC, cl.id DESC LIMIT 50`);
+    const pendingTotal = r2(list.filter((x) => x.status === 'pending').reduce((t, x) => t + num(x.amount), 0));
+    const settledTotal = r2(list.filter((x) => x.status === 'settled').reduce((t, x) => t + num(x.settled_amount), 0));
+
+    return c.html(layout({
+      user, active: '/claims', title: 'Company Claims',
+      subtitle: 'Track leakage, expiry, damage and scheme claims with suppliers',
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      children: html`
+        <div class="grid g3" style="margin-bottom:16px">
+          ${stat('Pending Claims', money(pendingTotal), `${list.filter((x) => x.status === 'pending').length} open claims`, 'red')}
+          ${stat('Settled Claims', money(settledTotal), `${list.filter((x) => x.status === 'settled').length} settled`, 'green')}
+          ${stat('Total Claim Entries', String(list.length), 'Latest 50 records', 'blue')}
+        </div>
+        <div class="grid g23">
+          ${card('Claims Register', html`<table class="table">
+            <thead>${tableHead(['Date', 'Company / Supplier', 'Type', ['Claimed', 'num'], ['Settled', 'num'], 'Status', 'Action'])}</thead>
+            <tbody>${list.length ? list.map((cl) => html`<tr>
+              <td>${niceDate(cl.date)}</td><td><b>${cl.supplier_name || '-'}</b><div class="small muted">${cl.notes || ''}</div></td>
+              <td>${cl.claim_type || '-'}</td><td class="num mono">${money(cl.amount)}</td>
+              <td class="num mono">${money(cl.settled_amount)}</td>
+              <td>${cl.status === 'settled' ? badge('Settled', 'ok') : badge('Pending', 'warn')}</td>
+              <td>${cl.status === 'pending' && WRITE.includes(user.role) ? html`<form method="post" action="/claims/${cl.id}/settle" style="display:flex;gap:4px;align-items:center">
+                <input type="number" name="settled_amount" step="0.01" min="0" value="${cl.amount}" style="width:80px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px" />
+                <button class="btn sm primary" type="submit">Settle</button>
+              </form>` : '-'}</td>
+            </tr>`) : emptyRow(7, 'No claims recorded yet.')}</tbody>
+          </table>`, { tight: true })}
+          ${card('New Company Claim', html`<form method="post" action="/claims">
+            <div class="grid">
+              ${field('Date', 'date', { type: 'date', value: todayPK(), required: true })}
+              ${selectField('Company / Supplier', 'supplier_id', suppliers.map((s) => [s.id, s.name]), { blank: 'Select supplier', required: true })}
+              ${selectField('Claim Type', 'claim_type', [
+                ['Leakage / Bursting', 'Leakage / Bursting'],
+                ['Damage / Expiry', 'Damage / Expiry'],
+                ['Scheme / Discount', 'Scheme / Discount'],
+                ['Other Claim', 'Other Claim'],
+              ], { selected: 'Leakage / Bursting' })}
+              ${field('Claim Amount (Rs)', 'amount', { type: 'number', step: '0.01', min: '1', required: true })}
+              ${field('Notes', 'notes', { placeholder: 'Batch / invoice / details' })}
+            </div>
+            <div class="formfoot"><button class="btn primary" type="submit">Submit Claim</button></div>
+          </form>`, { hint: 'Settling a claim posts recovery to 4030 · Company Claims' })}
+        </div>`,
+    }));
+  });
+
+  app.post('/claims', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const date = String(b.date || todayPK());
+    if (c.get('user').role !== 'admin' && date < todayPK()) return backWith(c, '/recovery', 'err', 'Only Admin can backdate entries.');
+    const supplierId = num(b.supplier_id);
+    const amt = r2(num(b.amount));
+    if (!supplierId || amt <= 0) return backWith(c, '/claims', 'err', 'Select a supplier and enter a valid claim amount.');
+    const cid = c.get('companyId') || 1;
+    await run(c.env, 'INSERT INTO claims (company_id, date, supplier_id, claim_type, amount, settled_amount, status, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      cid, date, supplierId, String(b.claim_type || 'Leakage / Bursting'), amt, 0, 'pending', String(b.notes || ''), c.get('user').id, new Date().toISOString());
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'claims.create', `Supplier #${supplierId} ${money(amt)}`);
+    return backWith(c, '/claims', 'ok', `Claim recorded for ${money(amt)}.`);
+  });
+
+  app.post('/claims/:id/settle', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const id = num(c.req.param('id'));
+    const cl = await one(c.env, 'SELECT * FROM claims WHERE id = ?', id);
+    if (!cl) return backWith(c, '/claims', 'err', 'Claim not found.');
+    if (cl.status === 'settled') return backWith(c, '/claims', 'err', 'Claim is already settled.');
+    const b = await c.req.parseBody();
+    const settled = r2(num(b.settled_amount, cl.amount));
+    if (settled <= 0) return backWith(c, '/claims', 'err', 'Settled amount must be greater than 0.');
+    await run(c.env, "UPDATE claims SET status='settled', settled_amount=? WHERE id=?", settled, id);
+    await postJournal(c.env, {
+      date: todayPK(), refType: 'claim', refId: id, narration: `Company claim settled #${id}`,
+      lines: [
+        { account: '1000', debit: settled },
+        { account: '4030', credit: settled },
+      ], userId: c.get('user').id,
+    });
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'claims.settle', `Claim #${id} ${money(settled)}`);
+    return backWith(c, '/claims', 'ok', `Claim #${id} settled for ${money(settled)}.`);
+  });
+
+  // ---------------- STAFF MANAGEMENT & PAYROLL ----------------
+  app.get('/staff', async (c) => {
+    const user = c.get('user');
+    const today = todayPK();
+    const month = String(c.req.query('month') || today.slice(0, 7));
+    const attDate = String(c.req.query('date') || today);
+    const staffList = await q(c.env, `SELECT st.*, sm.name AS salesman_name,
+        COALESCE((SELECT SUM(debit - credit) FROM journal_lines WHERE account_code='1300' AND party_type='salesman' AND party_id=st.salesman_id),0) AS cash_shortfall,
+        COALESCE((SELECT SUM(empty_missing) FROM settlements WHERE salesman_id=st.salesman_id AND status='posted' AND substr(date,1,7)=?),0) AS empty_missing_month,
+        COALESCE((SELECT SUM(amount) FROM staff_advances WHERE staff_id=st.id AND substr(date,1,7)=?),0) AS advances_month,
+        (SELECT status FROM staff_attendance WHERE staff_id=st.id AND date=?) AS att_today,
+        (SELECT net_paid FROM staff_salaries WHERE staff_id=st.id AND month=?) AS salary_paid
+      FROM staff st LEFT JOIN salesmen sm ON sm.id=st.salesman_id WHERE st.active=1 ORDER BY st.role, st.name`, month, month, attDate, month);
+    const salesmen = await q(c.env, 'SELECT id, name FROM salesmen WHERE active=1 ORDER BY name');
+    const advances = await q(c.env, `SELECT a.*, st.name AS staff_name, st.role FROM staff_advances a JOIN staff st ON st.id=a.staff_id ORDER BY a.date DESC, a.id DESC LIMIT 20`);
+
+    return c.html(layout({
+      user, active: '/staff', title: 'Staff & Payroll Management',
+      subtitle: 'Drivers, salesmen & helpers: attendance, advances, shortfalls and monthly salaries',
+      ok: c.req.query('ok'), err: c.req.query('err'),
+      children: html`
+        <div class="grid g23" style="margin-bottom:16px">
+          ${card(`Staff Directory & Payroll · ${month}`, html`<div class="table-wrap"><table class="table">
+            <thead>${tableHead(['Name / Role', ['Salary', 'num'], ['Advances', 'num'], ['Shortfall', 'num'], 'Attendance', 'Pay Salary'])}</thead>
+            <tbody>${staffList.length ? staffList.map((st) => {
+              const net = Math.max(0, r2(num(st.monthly_salary) - num(st.advances_month) - Math.max(0, num(st.cash_shortfall))));
+              return html`<tr>
+                <td><b>${st.name}</b><div class="small muted">${st.role}${st.salesman_name ? ` · Khata: ${st.salesman_name}` : ''}${st.phone ? ` · ${st.phone}` : ''}</div></td>
+                <td class="num mono">${money(st.monthly_salary)}</td>
+                <td class="num mono">${money(st.advances_month)}</td>
+                <td class="num mono" style="color:${num(st.cash_shortfall) > 0 ? 'var(--red)' : 'inherit'}">${money(Math.max(0, num(st.cash_shortfall)))}${num(st.empty_missing_month) > 0 ? html`<div class="small muted">${amount(st.empty_missing_month)} empty</div>` : ''}</td>
+                <td><form method="post" action="/staff/attendance" style="display:flex;gap:4px;align-items:center">
+                  <input type="hidden" name="staff_id" value="${st.id}" /><input type="hidden" name="date" value="${attDate}" />
+                  <select name="status" style="padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px">
+                    <option value="present" ${st.att_today === 'present' ? raw('selected') : ''}>Present</option>
+                    <option value="absent" ${st.att_today === 'absent' ? raw('selected') : ''}>Absent</option>
+                    <option value="leave" ${st.att_today === 'leave' ? raw('selected') : ''}>Leave</option>
+                  </select>
+                  <button class="btn sm" type="submit">Save</button>
+                </form></td>
+                <td>${st.salary_paid !== null && st.salary_paid !== undefined ? badge(`Paid ${money(st.salary_paid)}`, 'ok') : html`<form method="post" action="/staff/salary" style="display:flex;gap:4px;align-items:center">
+                  <input type="hidden" name="staff_id" value="${st.id}" /><input type="hidden" name="month" value="${month}" />
+                  <input type="number" step="0.01" min="0" name="shortfall_deducted" value="${Math.max(0, num(st.cash_shortfall))}" title="Shortfall deduction" style="width:76px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px" />
+                  <button class="btn sm primary" type="submit">Pay ${money(net)}</button>
+                </form>`}</td>
+              </tr>`;
+            }) : emptyRow(6, 'No staff added yet.')}</tbody>
+          </table></div>`, { tight: true, hint: `Attendance date: ${niceDate(attDate)} · Net salary deducts month advances & entered shortfall` })}
+          <div class="grid">
+            ${card('Add Staff Member', html`<form method="post" action="/staff">
+              <div class="grid">
+                ${field('Full Name', 'name', { required: true, placeholder: 'e.g. Tariq Mahmood' })}
+                ${selectField('Role', 'role', [['Driver', 'Driver'], ['Salesman', 'Salesman'], ['Helper', 'Helper'], ['Warehouse', 'Warehouse']], { selected: 'Driver' })}
+                ${field('Phone', 'phone', { placeholder: '0300-0000000' })}
+                ${field('Monthly Salary (Rs)', 'monthly_salary', { type: 'number', step: '0.01', min: 0, required: true })}
+                ${selectField('Link Salesman Khata (optional)', 'salesman_id', salesmen.map((s) => [s.id, s.name]), { blank: 'None' })}
+              </div>
+              <div class="formfoot"><button class="btn primary" type="submit">Save Staff</button></div>
+            </form>`)}
+            ${card('Give Staff Advance', html`<form method="post" action="/staff/advance">
+              <div class="grid">
+                ${selectField('Staff Member', 'staff_id', staffList.map((s) => [s.id, `${s.name} (${s.role})`]), { blank: 'Select staff', required: true })}
+                ${field('Date', 'date', { type: 'date', value: today, required: true })}
+                ${field('Advance Amount (Rs)', 'amount', { type: 'number', step: '0.01', min: 1, required: true })}
+                ${selectField('Mode', 'mode', [['cash', 'Cash'], ['bank', 'Bank']], { selected: 'cash' })}
+                ${field('Notes', 'notes', { placeholder: 'Reason / remarks' })}
+              </div>
+              <div class="formfoot"><button class="btn dark" type="submit">Record Advance</button></div>
+            </form>`)}
+          </div>
+        </div>
+        ${card('Recent Staff Advances', html`<table class="table">
+          <thead>${tableHead(['Date', 'Staff', 'Role', 'Mode', 'Notes', ['Amount', 'num']])}</thead>
+          <tbody>${advances.length ? advances.map((a) => html`<tr><td>${niceDate(a.date)}</td><td><b>${a.staff_name}</b></td><td>${a.role}</td><td>${a.mode}</td><td class="small muted">${a.notes || '-'}</td><td class="num mono">${money(a.amount)}</td></tr>`) : emptyRow(6, 'No advances recorded.')}</tbody>
+        </table>`, { tight: true })}`,
+    }));
+  });
+
+  app.post('/staff', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const name = String(b.name || '').trim();
+    if (!name) return backWith(c, '/staff', 'err', 'Staff name is required.');
+    await run(c.env, 'INSERT INTO staff (name, role, phone, monthly_salary, salesman_id, active, created_at) VALUES (?,?,?,?,?,1,?)',
+      name, String(b.role || 'Driver'), String(b.phone || ''), r2(num(b.monthly_salary)), num(b.salesman_id) || null, new Date().toISOString());
+    await logAction(c.env, c.get('user').id, c.get('user').username, 'staff.create', name);
+    return backWith(c, '/staff', 'ok', `Staff member ${name} added.`);
+  });
+
+  app.post('/staff/attendance', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const sid = num(b.staff_id);
+    const date = String(b.date || todayPK());
+    const status = ['present', 'absent', 'leave'].includes(b.status) ? b.status : 'present';
+    if (!sid) return backWith(c, '/staff', 'err', 'Invalid staff.');
+    await run(c.env, `INSERT INTO staff_attendance (date, staff_id, status) VALUES (?,?,?) ON CONFLICT(date, staff_id) DO UPDATE SET status=excluded.status`, date, sid, status);
+    return backWith(c, '/staff', 'ok', 'Attendance updated.');
+  });
+
+  app.post('/staff/advance', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const sid = num(b.staff_id);
+    const amt = r2(num(b.amount));
+    const date = String(b.date || todayPK());
+    if (c.get('user').role !== 'admin' && date < todayPK()) return backWith(c, '/staff', 'err', 'Only Admin can backdate entries.');
+    if (!sid || amt <= 0) return backWith(c, '/staff', 'err', 'Select staff and enter a valid advance amount.');
+    const mode = b.mode === 'bank' ? 'bank' : 'cash';
+    const id = (await run(c.env, 'INSERT INTO staff_advances (date, staff_id, amount, mode, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?)',
+      date, sid, amt, mode, String(b.notes || ''), c.get('user').id, new Date().toISOString())).meta.last_row_id;
+    await postJournal(c.env, {
+      date, refType: 'staff_advance', refId: id, narration: `Staff advance #${id}`,
+      lines: [{ account: '1310', partyType: 'staff', partyId: sid, debit: amt }, { account: mode === 'bank' ? '1010' : '1000', credit: amt }],
+      userId: c.get('user').id,
+    });
+    return backWith(c, '/staff', 'ok', `Advance of ${money(amt)} recorded.`);
+  });
+
+  app.post('/staff/salary', async (c) => {
+    const denied = guard(c);
+    if (denied) return denied;
+    const b = await c.req.parseBody();
+    const sid = num(b.staff_id);
+    const month = String(b.month || todayPK().slice(0, 7));
+    const st = await one(c.env, 'SELECT * FROM staff WHERE id = ?', sid);
+    if (!st) return backWith(c, '/staff', 'err', 'Staff member not found.');
+    const dup = await one(c.env, 'SELECT id FROM staff_salaries WHERE month = ? AND staff_id = ?', month, sid);
+    if (dup) return backWith(c, '/staff', 'err', `Salary already paid for ${month}.`);
+    const advRow = await one(c.env, 'SELECT COALESCE(SUM(amount),0) AS a FROM staff_advances WHERE staff_id = ? AND substr(date,1,7) = ?', sid, month);
+    const advDed = r2(num(advRow?.a));
+    const shortDed = Math.max(0, r2(num(b.shortfall_deducted)));
+    const base = r2(num(st.monthly_salary));
+    const netPaid = Math.max(0, r2(base - advDed - shortDed));
+    const id = (await run(c.env, 'INSERT INTO staff_salaries (month, staff_id, base_salary, advances_deducted, shortfall_deducted, net_paid, mode, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      month, sid, base, advDed, shortDed, netPaid, 'cash', '', c.get('user').id, new Date().toISOString())).meta.last_row_id;
+    const lines = [{ account: '6050', debit: base }];
+    if (netPaid > 0) lines.push({ account: '1000', credit: netPaid });
+    if (advDed > 0) lines.push({ account: '1310', partyType: 'staff', partyId: sid, credit: advDed });
+    if (shortDed > 0 && st.salesman_id) lines.push({ account: '1300', partyType: 'salesman', partyId: st.salesman_id, credit: shortDed });
+    await postJournal(c.env, { date: todayPK(), refType: 'staff_salary', refId: id, narration: `Salary ${st.name} (${month})`, lines, userId: c.get('user').id });
+    return backWith(c, '/staff', 'ok', `Salary paid for ${st.name}: ${money(netPaid)}.`);
   });
 }

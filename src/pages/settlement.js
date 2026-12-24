@@ -1,6 +1,6 @@
 import { html, raw } from 'hono/html';
-import { q, one, run, r2, postJournal, addStock, logAction, todayPK, salesmanOutstanding, partyBalance } from '../db.js';
-import { num, money, amount, niceDate, assignmentFor, getIssuance, backWith } from '../lib.js';
+import { q, one, run, r2, postJournal, addStock, addBatchStock, batchStockByProduct, getOrCreateBatch, logAction, todayPK, salesmanOutstanding, partyBalance } from '../db.js';
+import { num, money, amount, niceDate, assignmentFor, getIssuance, getIssuancesForVan, backWith } from '../lib.js';
 import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, statusBadge, flowBar, iconSvg } from '../ui.js';
 
 const WRITE = ['admin', 'manager'];
@@ -18,6 +18,9 @@ async function postSettlement(c, settlementId) {
     { account: '1300', partyType: 'salesman', partyId: s.salesman_id, debit: s.cash_sales },
     { account: '4000', credit: s.sales_value },
   ];
+  if (num(s.discount) > 0) {
+    lines.push({ account: '4010', debit: num(s.discount) });
+  }
   const credits = await q(c.env, 'SELECT * FROM settlement_credits WHERE settlement_id = ?', settlementId);
   for (const cr of credits) {
     lines.push({ account: '1100', partyType: 'customer', partyId: cr.customer_id, debit: cr.amount });
@@ -41,6 +44,10 @@ async function postSettlement(c, settlementId) {
   if (s.cash_received > 0) {
     lines.push({ account: '1000', debit: s.cash_received });
     lines.push({ account: '1300', partyType: 'salesman', partyId: s.salesman_id, credit: s.cash_received });
+  }
+  if (num(s.empty_charge) > 0) {
+    lines.push({ account: '1300', partyType: 'salesman', partyId: s.salesman_id, debit: num(s.empty_charge) });
+    lines.push({ account: '4020', credit: num(s.empty_charge) });
   }
   lines.push({ account: '5000', debit: costValue });
   lines.push({ account: '1150', partyType: 'van', partyId: s.van_id, credit: costValue });
@@ -142,9 +149,11 @@ export function settlementRoutes(app) {
     }
 
     const asg = await assignmentFor(c.env, date, vanId);
-    const iss = await getIssuance(c.env, date, vanId);
-    const existing = await one(c.env, 'SELECT id FROM settlements WHERE date=? AND van_id=?', date, vanId);
-    if (existing) return c.redirect(`/settlement/${existing.id}?ok=${encodeURIComponent('Settlement already exists for this van and date.')}`);
+    const reqIssId = num(c.req.query('issuance_id'));
+    const iss = await getIssuance(c.env, date, vanId, reqIssId);
+    const vanTrips = await getIssuancesForVan(c.env, date, vanId);
+    const existing = iss ? await one(c.env, 'SELECT id FROM settlements WHERE issuance_id=?', iss.id) : null;
+    if (existing) return c.redirect(`/settlement/${existing.id}?ok=${encodeURIComponent('Settlement already exists for this issuance slip.')}`);
 
     if (!iss) {
       return c.html(layout({
@@ -184,7 +193,9 @@ export function settlementRoutes(app) {
       subtitle: `${iss.id ? 'ISS-' + String(iss.id).padStart(4, '0') : ''} · ${niceDate(date)} · ${asg?.route_name || '-'}`,
       actions: html`<a class="btn" href="/settlement/new">← Change Van</a><a class="btn" href="/issuance/${iss.id}">Issuance Slip</a>`.toString(),
       ok: c.req.query('ok'), err: c.req.query('err'),
-      children: html`${flowBar('/settlement')}<form method="post" action="/settlement" id="settleForm">
+      children: html`${flowBar('/settlement')}
+      ${vanTrips.length > 1 ? html`<div class="msg ok" style="margin-bottom:12px">Trips today for ${asg?.van_number || 'this van'}: ${vanTrips.map((t) => t.settlement_id ? html`<a href="/settlement/${t.settlement_id}" style="margin-right:8px">ISS-${String(t.id).padStart(4, '0')} (Settled)</a>` : html`<a href="/settlement/new?van=${vanId}&date=${date}&issuance_id=${t.id}" style="font-weight:${t.id === iss.id ? '700' : '400'};text-decoration:underline;margin-right:8px">ISS-${String(t.id).padStart(4, '0')}</a>`)}</div>` : ''}
+      <form method="post" action="/settlement" id="settleForm">
         <input type="hidden" name="date" value="${date}" />
         <input type="hidden" name="van_id" value="${vanId}" />
         <input type="hidden" name="issuance_id" value="${iss.id}" />
@@ -195,6 +206,22 @@ export function settlementRoutes(app) {
               <thead>${tableHead(['Product', ['Issued Qty', 'num'], ['Rate', 'num'], 'Remaining / Return', ['Sold Qty', 'num'], ['Sold Value', 'num']])}</thead>
               <tbody>${stockRows}</tbody>
               <tfoot><tr><td colspan="3">Totals</td><td class="num" id="totRem">0</td><td class="num" id="totSold">0</td><td class="num" id="totSoldVal">Rs 0</td></tr></tfoot></table>`, { tight: true, hint: 'Enter evening remaining quantity. Sold stock is calculated automatically.' })}
+            ${card('Shezan Empty Bottles / Crates (Salesman Khata)', html`<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><span class="small muted">Counter Sale Empties (MT) added to pending:</span><input type="number" min="0" step="1" name="empty_counter" id="emptyCounter" value="0" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:90px" /></div>
+              <table class="table items" id="emptyTable">
+              <thead>${tableHead([['Issued Empties (incl. MT)', 'num'], 'Returned Empties', ['Missing Empties', 'num'], 'Charge Rate (Rs)', ['Salesman Charge', 'num']])}</thead>
+              <tbody><tr>
+                <td class="num mono"><b id="empIssued">${amount(iss.empty_issued || 0)}</b><input type="hidden" name="empty_issued" id="emptyIssuedVal" value="${num(iss.empty_issued)}" /></td>
+                <td><input type="number" min="0" step="1" name="empty_returned" id="emptyReturned" value="0" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:100%" /></td>
+                <td class="num mono" id="empMissing" style="color:${num(iss.empty_issued) > 0 ? 'var(--red)' : 'inherit'}">${amount(iss.empty_issued || 0)}</td>
+                <td><input type="number" min="0" step="0.01" name="empty_rate" id="emptyRate" value="0" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:100%" /></td>
+                <td class="num mono" id="empCharge">Rs 0</td>
+              </tr></tbody></table>`, { tight: true, hint: 'Missing = Issued minus Returned. Charged to salesman khata (not party-wise).' })}
+            ${card('Faulty Bottles Return to Company (Pending Replacement)', html`<table class="table items"><thead>${tableHead(['Product', ['Issued Qty', 'num'], ['Faulty Qty', 'num']])}</thead>
+              <tbody>${iss.items.map((it) => html`<tr>
+                <td>${it.name}<div class="small muted">${it.sku}</div></td>
+                <td class="num mono">${amount(it.qty)}</td>
+                <td><input type="number" min="0" max="${it.qty}" step="1" value="0" name="faulty[${it.product_id}]" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:100%" /></td>
+              </tr>`).join('')}</tbody></table>`, { tight: true, hint: 'Defective bottles returned to company. Deducted from van stock; pending company replacement/claim.' })}
             ${card('Party-Wise Credit Sales', html`<table class="table items"><thead>${tableHead(['Customer / Party', ['Credit Amount', 'num'], ''])}</thead>
               <tbody id="creditBody">${[0, 1].map((i) => creditRow(i))}</tbody></table>
               <div class="rowline" style="margin-top:8px"><button type="button" class="btn sm" onclick="addCreditRow()">+ Add Party Credit</button>
@@ -214,17 +241,23 @@ export function settlementRoutes(app) {
                 <div><span>Salesman</span><b>${asg?.salesman_name || '-'}</b></div>
                 <div><span>Route</span><b>${asg?.route_name || '-'}</b></div>
                 <div><span>Net Sales Value</span><b id="sumSales">Rs 0</b></div>
+                <div><span>Discount</span><b id="sumDiscount">Rs 0</b></div>
                 <div><span>Credit Sales</span><b id="sumCredit">Rs 0</b></div>
                 <div><span>Cash Sales</span><b id="sumCash">Rs 0</b></div>
                 <div><span>Recovery</span><b id="sumRec">Rs 0</b></div>
                 <div><span>Fuel Expense</span><b id="sumFuel">Rs 0</b></div>
                 <div><span>Other Expense</span><b id="sumOther">Rs 0</b></div>
+                <div><span>Empty Charge (<span id="sumEmptyMissing">0</span> missing)</span><b id="sumEmptyCharge">Rs 0</b></div>
                 <div><span>Previous Outstanding (Opening Balance)</span><b>${money(prev)}</b></div>
                 <div style="border-top:2px solid var(--ink);margin-top:6px;padding-top:6px"><span><b>Total Receivable</b></span><b id="sumReceivable">Rs 0</b></div>
                 <div><span>Actual Cash Received</span><b id="sumReceived">Rs 0</b></div>
                 <div><span>Short / Excess Cash</span><b id="sumClosing" style="color:var(--red)">Rs 0</b></div>
               </div>
               <div class="grid" style="margin-top:12px">
+                <div style="display:grid;grid-template-columns:110px 1fr;gap:8px">
+                  ${selectField('Discount Type', 'discount_type', [['rs', 'Rs'], ['pct', '%']], { selected: 'rs' })}
+                  ${field('Discount (Rs or %)', 'discount_input', { type: 'number', step: '0.01', min: 0, value: 0 })}
+                </div>
                 ${field('Fuel Expense (Rs)', 'fuel', { type: 'number', step: '0.01', value: 0 })}
                 ${field('Other Expenses (Rs)', 'other_expense', { type: 'number', step: '0.01', value: 0 })}
                 ${field('Actual Cash Received (Rs)', 'cash_received', { type: 'number', step: '0.01', value: 0, required: true })}
@@ -276,9 +309,28 @@ export function settlementRoutes(app) {
           var rec = 0;
           document.querySelectorAll('.recAmt').forEach(function(i){ rec += parseFloat(i.value)||0; });
           var fuel = nval('fuel'), other = nval('other_expense'), prev = nval('prevOut');
-          var cash = Math.max(0, sales - credit);
+          var empMorning = parseFloat((document.getElementById('emptyIssuedVal')||{}).value)||0;
+          var empCounter = parseFloat((document.getElementById('emptyCounter')||{}).value)||0;
+          var empIss = empMorning + Math.max(0, empCounter);
+          var empRet = parseFloat((document.getElementById('emptyReturned')||{}).value)||0;
+          if(empRet > empIss) empRet = empIss;
+          if(empRet < 0) empRet = 0;
+          var empMiss = Math.max(0, empIss - empRet);
+          var empRate = Math.max(0, parseFloat((document.getElementById('emptyRate')||{}).value)||0);
+          var empCharge = empMiss * empRate;
+          if(document.getElementById('empIssued')) document.getElementById('empIssued').textContent = fmt(empIss);
+          if(document.getElementById('empMissing')) document.getElementById('empMissing').textContent = fmt(empMiss);
+          if(document.getElementById('empCharge')) document.getElementById('empCharge').textContent = 'Rs ' + fmt(empCharge);
+          if(document.getElementById('sumEmptyMissing')) document.getElementById('sumEmptyMissing').textContent = fmt(empMiss);
+          if(document.getElementById('sumEmptyCharge')) document.getElementById('sumEmptyCharge').textContent = 'Rs ' + fmt(empCharge);
+          var discType = (document.querySelector('select[name="discount_type"]')||{}).value || 'rs';
+          var discIn = Math.max(0, nval('discount_input'));
+          var discount = discType === 'pct' ? Math.round((sales * discIn / 100) * 100) / 100 : discIn;
+          if(discount > sales) discount = sales;
+          var netAfterDisc = Math.max(0, sales - discount);
+          var cash = Math.max(0, netAfterDisc - credit);
           var expenses = fuel + other;
-          var receivable = cash + rec + prev - expenses;
+          var receivable = cash + rec + prev + empCharge - expenses;
           var received = nval('cash_received');
           var closing = receivable - received;
           document.getElementById('totRem').textContent = fmt(rem);
@@ -287,6 +339,7 @@ export function settlementRoutes(app) {
           document.getElementById('creditTotal').textContent = 'Rs ' + fmt(credit);
           document.getElementById('recTotal').textContent = 'Rs ' + fmt(rec);
           document.getElementById('sumSales').textContent = 'Rs ' + fmt(sales);
+          if(document.getElementById('sumDiscount')) document.getElementById('sumDiscount').textContent = 'Rs ' + fmt(discount);
           document.getElementById('sumCredit').textContent = 'Rs ' + fmt(credit);
           document.getElementById('sumCash').textContent = 'Rs ' + fmt(cash);
           document.getElementById('sumRec').textContent = 'Rs ' + fmt(rec);
@@ -297,7 +350,7 @@ export function settlementRoutes(app) {
           document.getElementById('sumClosing').textContent = 'Rs ' + fmt(closing);
           document.getElementById('sumClosing').style.color = closing > 0 ? 'var(--red)' : 'var(--green)';
           var hint = document.getElementById('cashHint');
-          if(credit > sales + 0.01){ hint.textContent = 'Credit entries are more than net sales. Correct the amounts.'; hint.style.color = '#a52c43'; }
+          if(credit > netAfterDisc + 0.01){ hint.textContent = 'Credit entries are more than net sales after discount. Correct the amounts.'; hint.style.color = '#a52c43'; }
           else if(closing > 0){ hint.textContent = 'Cash shortage of Rs ' + fmt(closing) + ' will be added to the salesman outstanding.'; hint.style.color = '#a52c43'; }
           else if(closing < 0){ hint.textContent = 'Excess cash of Rs ' + fmt(-closing) + ' reduces the salesman outstanding.'; hint.style.color = '#0f7b4f'; }
           else { hint.textContent = 'Cash matches the total receivable.'; hint.style.color = ''; }
@@ -314,21 +367,26 @@ export function settlementRoutes(app) {
     const user = c.get('user');
     const b = await c.req.parseBody();
     const date = String(b.date || todayPK());
+    if (user.role !== 'admin' && date < todayPK()) return backWith(c, '/settlement/new', 'err', 'Only Admin can backdate entries.');
     const vanId = num(b.van_id);
     const iss = await one(c.env, 'SELECT * FROM issuances WHERE id = ? AND van_id = ?', num(b.issuance_id), vanId);
     if (!iss) return backWith(c, '/settlement/new', 'err', 'Morning issuance not found.');
-    const dup = await one(c.env, 'SELECT id FROM settlements WHERE date=? AND van_id=?', date, vanId);
-    if (dup) return backWith(c, '/settlement/new', 'err', 'Settlement already exists for this van and date.');
+    const dup = await one(c.env, 'SELECT id FROM settlements WHERE issuance_id=?', iss.id);
+    if (dup) return backWith(c, '/settlement/new', 'err', 'Settlement already exists for this issuance slip.');
 
     const asg = await assignmentFor(c.env, date, vanId);
-    const issuedItems = await q(c.env, 'SELECT ii.*, p.purchase_rate FROM issuance_items ii JOIN products p ON p.id=ii.product_id WHERE ii.issuance_id=?', iss.id);
+    const issuedItems = await q(c.env, 'SELECT ii.product_id, SUM(ii.qty) AS qty, ii.rate, p.purchase_rate FROM issuance_items ii JOIN products p ON p.id=ii.product_id WHERE ii.issuance_id=? GROUP BY ii.product_id', iss.id);
     const rows = [];
+    const faultyMap = {};
     for (const it of issuedItems) {
       let rem = num(b[`rem[${it.product_id}]`]);
       if (rem < 0) rem = 0;
-      if (rem > num(it.qty)) return backWith(c, `/settlement/new?van=${vanId}&date=${date}`, 'err', 'Remaining stock cannot be more than issued stock.');
-      const sold = r2(num(it.qty) - rem);
-      rows.push({ pid: it.product_id, issued: num(it.qty), rem, sold, rate: num(it.rate), cost: num(it.purchase_rate), value: r2(sold * num(it.rate)) });
+      let faulty = num(b[`faulty[${it.product_id}]`]);
+      if (faulty < 0) faulty = 0;
+      if (rem + faulty > num(it.qty)) return backWith(c, `/settlement/new?van=${vanId}&date=${date}`, 'err', 'Remaining + faulty cannot exceed issued stock.');
+      const sold = r2(num(it.qty) - rem - faulty);
+      rows.push({ pid: it.product_id, issued: num(it.qty), rem, sold, faulty, rate: num(it.rate), cost: num(it.purchase_rate), value: r2(sold * num(it.rate)) });
+      faultyMap[it.product_id] = faulty;
     }
     const salesValue = r2(rows.reduce((t, r) => t + r.value, 0));
 
@@ -361,32 +419,87 @@ export function settlementRoutes(app) {
       if (cid && amt > 0) recs.push({ cid, amt });
     }
 
+    const discountType = b.discount_type === 'pct' ? 'pct' : 'rs';
+    const discountInput = Math.max(0, r2(num(b.discount_input)));
+    const discount = Math.min(salesValue, discountType === 'pct' ? r2(salesValue * (discountInput / 100)) : discountInput);
+    const netAfterDiscount = r2(Math.max(0, salesValue - discount));
     const creditTotal = r2(credits.reduce((t, x) => t + x.amt, 0));
-    if (creditTotal > salesValue + 0.01) return backWith(c, `/settlement/new?van=${vanId}&date=${date}`, 'err', 'Credit entries are more than net sales value.');
+    if (creditTotal > netAfterDiscount + 0.01) return backWith(c, `/settlement/new?van=${vanId}&date=${date}&issuance_id=${iss.id}`, 'err', 'Credit entries are more than net sales after discount.');
     const recovery = r2(recs.reduce((t, x) => t + x.amt, 0));
     const fuel = r2(num(b.fuel));
     const other = r2(num(b.other_expense));
     const expenses = r2(fuel + other);
-    const cashSales = r2(salesValue - creditTotal);
+    const cashSales = r2(netAfterDiscount - creditTotal);
     const prev = asg ? await salesmanOutstanding(c.env, asg.salesman_id) : 0;
-    const totalReceivable = r2(cashSales + recovery + prev - expenses);
+    const emptyCounter = Math.max(0, Math.round(num(b.empty_counter)));
+    const emptyIssued = Math.max(0, Math.round(num(iss.empty_issued))) + emptyCounter;
+    let emptyReturned = Math.max(0, Math.round(num(b.empty_returned)));
+    if (emptyReturned > emptyIssued) return backWith(c, `/settlement/new?van=${vanId}&date=${date}&issuance_id=${iss.id}`, 'err', 'Returned empties cannot be more than issued empties.');
+    const emptyMissing = Math.max(0, emptyIssued - emptyReturned);
+    const emptyRate = Math.max(0, r2(num(b.empty_rate)));
+    const emptyCharge = r2(emptyMissing * emptyRate);
+    const totalReceivable = r2(cashSales + recovery + prev + emptyCharge - expenses);
     const cashReceived = r2(num(b.cash_received));
-    if (cashReceived < 0) return backWith(c, `/settlement/new?van=${vanId}&date=${date}`, 'err', 'Cash received cannot be negative.');
+    if (cashReceived < 0) return backWith(c, `/settlement/new?van=${vanId}&date=${date}&issuance_id=${iss.id}`, 'err', 'Cash received cannot be negative.');
     const closing = r2(totalReceivable - cashReceived);
     const now = new Date().toISOString();
 
-    const setlId = (await run(c.env, `INSERT INTO settlements (date, van_id, salesman_id, route_id, issuance_id, sales_value, cost_value, credit_sales, cash_sales, recovery, fuel, other_expense, expenses, prev_outstanding, total_receivable, cash_received, closing_balance, status, notes, created_by, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      date, vanId, asg?.salesman_id || iss.salesman_id, asg?.route_id || iss.route_id, iss.id, salesValue, 0, creditTotal, cashSales, recovery, fuel, other, expenses, prev, totalReceivable, cashReceived, closing, 'draft', b.notes || '', user.id, now)).meta.last_row_id;
+    const cid = c.get('companyId') || 1;
+    const setlId = (await run(c.env, `INSERT INTO settlements (company_id, date, van_id, salesman_id, route_id, issuance_id, sales_value, cost_value, discount_type, discount_input, discount, credit_sales, cash_sales, recovery, fuel, other_expense, expenses, prev_outstanding, total_receivable, cash_received, closing_balance, empty_issued, empty_returned, empty_missing, empty_rate, empty_charge, empty_counter, status, notes, created_by, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      cid, date, vanId, asg?.salesman_id || iss.salesman_id, asg?.route_id || iss.route_id, iss.id, salesValue, 0, discountType, discountInput, discount, creditTotal, cashSales, recovery, fuel, other, expenses, prev, totalReceivable, cashReceived, closing, emptyIssued, emptyReturned, emptyMissing, emptyRate, emptyCharge, emptyCounter, 'draft', b.notes || '', user.id, now)).meta.last_row_id;
 
     for (const r of rows) {
-      await run(c.env, 'INSERT INTO settlement_items (settlement_id, product_id, issued_qty, remaining_qty, sold_qty, rate, cost_rate, sold_value) VALUES (?,?,?,?,?,?,?,?)',
-        setlId, r.pid, r.issued, r.rem, r.sold, r.rate, r.cost, r.value);
+      // FIFO batch allocation for returned and sold stock
+      const vanBatches = await batchStockByProduct(c.env, r.pid, 'van', vanId);
+      let firstBatchId = null;
+      // Returned (rem) -> move van batch to warehouse
       if (r.rem > 0) {
+        let remaining = r.rem;
+        for (const b of vanBatches) {
+          if (remaining <= 0) break;
+          const take = Math.min(remaining, num(b.qty));
+          if (take > 0) {
+            if (!firstBatchId) firstBatchId = b.batch_id;
+            await addBatchStock(c.env, b.batch_id, 'van', vanId, -take);
+            await addBatchStock(c.env, b.batch_id, 'warehouse', 1, take);
+            remaining -= take;
+          }
+        }
         await addStock(c.env, r.pid, 'van', vanId, -r.rem);
         await addStock(c.env, r.pid, 'warehouse', 1, r.rem);
       }
-      if (r.sold > 0) await addStock(c.env, r.pid, 'van', vanId, -r.sold);
+      // Sold
+      if (r.sold > 0) {
+        let remaining = r.sold;
+        for (const b of vanBatches) {
+          if (remaining <= 0) break;
+          const take = Math.min(remaining, num(b.qty));
+          if (take > 0) {
+            if (!firstBatchId) firstBatchId = b.batch_id;
+            await addBatchStock(c.env, b.batch_id, 'van', vanId, -take);
+            remaining -= take;
+          }
+        }
+        await addStock(c.env, r.pid, 'van', vanId, -r.sold);
+      }
+      // Faulty bottles returned to company (deducted, pending replacement)
+      if (r.faulty > 0) {
+        let remaining = r.faulty;
+        for (const b of vanBatches) {
+          if (remaining <= 0) break;
+          const take = Math.min(remaining, num(b.qty));
+          if (take > 0) {
+            await addBatchStock(c.env, b.batch_id, 'van', vanId, -take);
+            remaining -= take;
+          }
+        }
+        await addStock(c.env, r.pid, 'van', vanId, -r.faulty);
+        await run(c.env, 'INSERT INTO settlement_faulty (settlement_id, product_id, batch_id, qty, rate, value, created_at) VALUES (?,?,?,?,?,?,?)',
+          setlId, r.pid, firstBatchId, r.faulty, r.rate, r2(r.faulty * r.cost), new Date().toISOString());
+      }
+      await run(c.env, 'INSERT INTO settlement_items (settlement_id, product_id, issued_qty, remaining_qty, sold_qty, rate, cost_rate, sold_value, batch_id) VALUES (?,?,?,?,?,?,?,?,?)',
+        setlId, r.pid, r.issued, r.rem, r.sold, r.rate, r.cost, r.value, firstBatchId);
     }
     for (const cr of credits) await run(c.env, 'INSERT INTO settlement_credits (settlement_id, customer_id, amount) VALUES (?,?,?)', setlId, cr.cid, cr.amt);
     for (const rc of recs) await run(c.env, 'INSERT INTO settlement_recoveries (settlement_id, customer_id, amount) VALUES (?,?,?)', setlId, rc.cid, rc.amt);
@@ -422,6 +535,11 @@ export function settlementRoutes(app) {
       const move = (num(it.sold_qty) + num(it.remaining_qty));
       if (move > 0) { await addStock(c.env, it.product_id, 'van', s.van_id, move); await addStock(c.env, it.product_id, 'warehouse', 1, -num(it.remaining_qty)); }
     }
+    const faultyRows = await q(c.env, 'SELECT * FROM settlement_faulty WHERE settlement_id = ?', id);
+    for (const f of faultyRows) {
+      await addStock(c.env, f.product_id, 'van', s.van_id, num(f.qty));
+    }
+    await run(c.env, 'DELETE FROM settlement_faulty WHERE settlement_id = ?', id);
     await run(c.env, 'DELETE FROM settlement_items WHERE settlement_id = ?', id);
     await run(c.env, 'DELETE FROM settlement_credits WHERE settlement_id = ?', id);
     await run(c.env, 'DELETE FROM settlement_recoveries WHERE settlement_id = ?', id);
@@ -440,7 +558,7 @@ export function settlementRoutes(app) {
     const items = await q(c.env, `SELECT si.*, p.name, p.sku FROM settlement_items si JOIN products p ON p.id=si.product_id WHERE si.settlement_id=? ORDER BY p.name`, id);
     const credits = await q(c.env, `SELECT sc.*, cu.name, cu.code FROM settlement_credits sc JOIN customers cu ON cu.id=sc.customer_id WHERE sc.settlement_id=? ORDER BY cu.name`, id);
     const recs = await q(c.env, `SELECT sr.*, cu.name, cu.code FROM settlement_recoveries sr JOIN customers cu ON cu.id=sr.customer_id WHERE sr.settlement_id=? ORDER BY cu.name`, id);
-    const totalReceivable = r2(num(s.cash_sales) + num(s.recovery) + num(s.prev_outstanding) - num(s.expenses));
+    const totalReceivable = r2(num(s.cash_sales) + num(s.recovery) + num(s.prev_outstanding) + num(s.empty_charge) - num(s.expenses));
 
     return c.html(layout({
       user, active: '/settlement', title: 'Van Settlement Slip',
@@ -463,6 +581,7 @@ export function settlementRoutes(app) {
             <td class="num mono">${amount(it.remaining_qty)}</td><td class="num mono">${amount(it.sold_qty)}</td>
             <td class="num mono">${amount(it.rate)}</td><td class="num mono">${amount(it.sold_value)}</td></tr>`) : emptyRow(6)}</tbody>
           <tfoot><tr><td colspan="5">Net Sales Value</td><td class="num mono">${money(s.sales_value)}</td></tr></tfoot></table>
+        ${num(s.empty_issued) > 0 || num(s.empty_missing) > 0 ? html`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin-top:10px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px"><span>Shezan Empties (Salesman Khata)</span><span class="mono">Issued: <b>${amount(s.empty_issued)}</b>${num(s.empty_counter) > 0 ? html` (incl. ${amount(s.empty_counter)} MT counter)` : ''} · Returned: <b>${amount(s.empty_returned)}</b> · Missing: <b style="color:${num(s.empty_missing) > 0 ? 'var(--red)' : 'inherit'}">${amount(s.empty_missing)}</b> · Charge: <b>${money(s.empty_charge)}</b></span></div>` : ''}
 
         <div class="grid g2" style="margin-top:16px">
           <div>
@@ -477,10 +596,12 @@ export function settlementRoutes(app) {
             <h4 class="small" style="text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-bottom:6px">Settlement Calculation</h4>
             <div class="kv" style="grid-template-columns:1fr">
               <div><span>Net Sales</span><b>${money(s.sales_value)}</b></div>
+              ${num(s.discount) > 0 ? html`<div><span>Discount (${s.discount_type === 'pct' ? `${amount(s.discount_input)}%` : 'Rs'})</span><b>${money(s.discount)}</b></div>` : ''}
               <div><span>Credit Sales</span><b>${money(s.credit_sales)}</b></div>
               <div><span>Cash Sales</span><b>${money(s.cash_sales)}</b></div>
               <div><span>Recovery</span><b>${money(s.recovery)}</b></div>
               <div><span>Expenses (Fuel ${money(s.fuel)} + Other ${money(s.other_expense)})</span><b>${money(s.expenses)}</b></div>
+              ${num(s.empty_charge) > 0 ? html`<div><span>Empty Charge (${amount(s.empty_missing)} missing)</span><b>${money(s.empty_charge)}</b></div>` : ''}
               <div><span>Previous Outstanding (Opening Balance)</span><b>${money(s.prev_outstanding)}</b></div>
               <div style="border-top:2px solid var(--ink);padding-top:6px"><span><b>Total Receivable</b></span><b>${money(totalReceivable)}</b></div>
               <div><span>Cash Received</span><b>${money(s.cash_received)}</b></div>
@@ -509,13 +630,13 @@ export function settlementRoutes(app) {
 }
 
 async function pendingVans(env, date) {
-  const rows = await q(env, `SELECT i.van_id, i.total_value, v.number, s.name AS salesman,
+  const rows = await q(env, `SELECT i.id AS issuance_id, i.van_id, i.total_value, v.number, s.name AS salesman,
       EXISTS(SELECT 1 FROM settlements st WHERE st.issuance_id=i.id) AS settled
     FROM issuances i LEFT JOIN vans v ON v.id=i.van_id LEFT JOIN salesmen s ON s.id=i.salesman_id
-    WHERE i.date=? ORDER BY v.number`, date);
+    WHERE i.date=? ORDER BY v.number, i.id`, date);
   if (!rows.length) return html`<div class="empty">No issuance for ${niceDate(date)}. Create morning issuance first.</div>`;
   return html`<table class="table"><thead>${tableHead(['Van', 'Salesman', ['Issued', 'num'], 'Status', ''])}</thead>
-  <tbody>${rows.map((r) => html`<tr><td><b>${r.number}</b></td><td>${r.salesman || '-'}</td><td class="num mono">${money(r.total_value)}</td>
+  <tbody>${rows.map((r) => html`<tr><td><b>${r.number}</b><div class="small muted">ISS-${String(r.issuance_id).padStart(4, '0')}</div></td><td>${r.salesman || '-'}</td><td class="num mono">${money(r.total_value)}</td>
     <td>${r.settled ? badge('Settled', 'ok') : badge('Pending', 'warn')}</td>
-    <td><a class="btn sm" href="/settlement/new?van=${r.van_id}&date=${date}">${r.settled ? 'View' : 'Settle'}</a></td></tr>`)}</tbody></table>`;
+    <td><a class="btn sm" href="/settlement/new?van=${r.van_id}&date=${date}&issuance_id=${r.issuance_id}">${r.settled ? 'View' : 'Settle'}</a></td></tr>`)}</tbody></table>`;
 }

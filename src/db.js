@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER, username TEXT, action TEXT, detail TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS companies (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS areas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS routes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, area_id INTEGER);
 CREATE TABLE IF NOT EXISTS customers (
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS suppliers (id INTEGER PRIMARY KEY AUTOINCREMENT, name
 CREATE TABLE IF NOT EXISTS warehouses (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, address TEXT);
 CREATE TABLE IF NOT EXISTS products (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER DEFAULT 1,
   sku TEXT UNIQUE NOT NULL, name TEXT NOT NULL, category TEXT, unit TEXT DEFAULT 'Bottle',
   pack_size INTEGER DEFAULT 1, purchase_rate REAL DEFAULT 0, sale_rate REAL DEFAULT 0,
   carton_rate REAL DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT
@@ -108,45 +110,90 @@ CREATE TABLE IF NOT EXISTS stock (
 CREATE TABLE IF NOT EXISTS stock_moves (
   id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, product_id INTEGER, loc_type TEXT, loc_id INTEGER,
   qty REAL NOT NULL, rate REAL DEFAULT 0, value REAL DEFAULT 0, type TEXT, ref_type TEXT, ref_id INTEGER,
-  narration TEXT, created_by INTEGER, created_at TEXT
+  narration TEXT, batch_id INTEGER, created_by INTEGER, created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS purchases (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, supplier_id INTEGER, invoice_no TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER DEFAULT 1, date TEXT NOT NULL, supplier_id INTEGER, invoice_no TEXT,
   total REAL DEFAULT 0, paid REAL DEFAULT 0, notes TEXT, created_by INTEGER, created_at TEXT
 );
-CREATE TABLE IF NOT EXISTS purchase_items (id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_id INTEGER, product_id INTEGER, qty REAL, rate REAL, amount REAL);
+CREATE TABLE IF NOT EXISTS purchase_items (id INTEGER PRIMARY KEY AUTOINCREMENT, purchase_id INTEGER, product_id INTEGER, qty REAL, free_qty REAL DEFAULT 0, rate REAL, amount REAL, batch_number TEXT, expiry_date TEXT, batch_id INTEGER);
+CREATE TABLE IF NOT EXISTS batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, batch_number TEXT, expiry_date TEXT,
+  supplier_id INTEGER, purchase_id INTEGER, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS stock_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id INTEGER NOT NULL, loc_type TEXT NOT NULL, loc_id INTEGER NOT NULL,
+  qty REAL NOT NULL DEFAULT 0, UNIQUE(batch_id, loc_type, loc_id)
+);
+CREATE TABLE IF NOT EXISTS purchase_returns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, supplier_id INTEGER, product_id INTEGER, batch_id INTEGER,
+  qty REAL, rate REAL, amount REAL, reason TEXT, status TEXT DEFAULT 'pending', created_by INTEGER, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS settlement_faulty (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, settlement_id INTEGER, product_id INTEGER, batch_id INTEGER,
+  qty REAL, rate REAL, value REAL, created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS stock_adjustments (
   id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, product_id INTEGER, loc_type TEXT, loc_id INTEGER,
-  type TEXT, qty REAL, rate REAL, value REAL, notes TEXT, created_by INTEGER, created_at TEXT
+  type TEXT, qty REAL, rate REAL, value REAL, notes TEXT, batch_id INTEGER, created_by INTEGER, created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS issuances (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, van_id INTEGER, salesman_id INTEGER, route_id INTEGER,
-  warehouse_id INTEGER, total_value REAL DEFAULT 0, total_qty REAL DEFAULT 0, notes TEXT,
-  created_by INTEGER, created_at TEXT, UNIQUE(date, van_id)
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER DEFAULT 1, date TEXT NOT NULL, van_id INTEGER, salesman_id INTEGER, route_id INTEGER,
+  warehouse_id INTEGER, total_value REAL DEFAULT 0, total_qty REAL DEFAULT 0, empty_issued INTEGER DEFAULT 0, notes TEXT,
+  created_by INTEGER, created_at TEXT
 );
-CREATE TABLE IF NOT EXISTS issuance_items (id INTEGER PRIMARY KEY AUTOINCREMENT, issuance_id INTEGER, product_id INTEGER, qty REAL, rate REAL, value REAL);
+CREATE TABLE IF NOT EXISTS issuance_items (id INTEGER PRIMARY KEY AUTOINCREMENT, issuance_id INTEGER, product_id INTEGER, qty REAL, rate REAL, value REAL, batch_id INTEGER);
 CREATE TABLE IF NOT EXISTS sales (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, invoice_no TEXT UNIQUE, customer_id INTEGER,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER DEFAULT 1, date TEXT NOT NULL, invoice_no TEXT UNIQUE, customer_id INTEGER,
   channel TEXT DEFAULT 'counter', subtotal REAL, discount REAL, total REAL, paid REAL, credit REAL,
   payment_mode TEXT, loc_type TEXT, loc_id INTEGER, created_by INTEGER, created_at TEXT, note TEXT
 );
 CREATE TABLE IF NOT EXISTS sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER, product_id INTEGER, qty REAL, rate REAL, amount REAL, cost_rate REAL);
 CREATE TABLE IF NOT EXISTS settlements (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, van_id INTEGER, salesman_id INTEGER, route_id INTEGER,
-  issuance_id INTEGER, sales_value REAL DEFAULT 0, cost_value REAL DEFAULT 0, credit_sales REAL DEFAULT 0,
-  cash_sales REAL DEFAULT 0, recovery REAL DEFAULT 0, fuel REAL DEFAULT 0, other_expense REAL DEFAULT 0,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER DEFAULT 1, date TEXT NOT NULL, van_id INTEGER, salesman_id INTEGER, route_id INTEGER,
+  issuance_id INTEGER UNIQUE, sales_value REAL DEFAULT 0, cost_value REAL DEFAULT 0,
+  discount_type TEXT DEFAULT 'rs', discount_input REAL DEFAULT 0, discount REAL DEFAULT 0,
+  credit_sales REAL DEFAULT 0, cash_sales REAL DEFAULT 0, recovery REAL DEFAULT 0, fuel REAL DEFAULT 0, other_expense REAL DEFAULT 0,
   expenses REAL DEFAULT 0, prev_outstanding REAL DEFAULT 0, total_receivable REAL DEFAULT 0,
-  cash_received REAL DEFAULT 0, closing_balance REAL DEFAULT 0, status TEXT DEFAULT 'draft', notes TEXT,
-  created_by INTEGER, posted_by INTEGER, posted_at TEXT, created_at TEXT, UNIQUE(date, van_id)
+  cash_received REAL DEFAULT 0, closing_balance REAL DEFAULT 0,
+  empty_issued INTEGER DEFAULT 0, empty_returned INTEGER DEFAULT 0, empty_missing INTEGER DEFAULT 0,
+  empty_rate REAL DEFAULT 0, empty_charge REAL DEFAULT 0, empty_counter INTEGER DEFAULT 0, status TEXT DEFAULT 'draft', notes TEXT,
+  created_by INTEGER, posted_by INTEGER, posted_at TEXT, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS vehicle_maintenance (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, van_id INTEGER NOT NULL, category TEXT,
+  amount REAL DEFAULT 0, mode TEXT DEFAULT 'cash', notes TEXT, created_by INTEGER, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER DEFAULT 1, date TEXT NOT NULL, supplier_id INTEGER, claim_type TEXT,
+  amount REAL DEFAULT 0, settled_amount REAL DEFAULT 0, status TEXT DEFAULT 'pending', notes TEXT,
+  created_by INTEGER, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS staff (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'Salesman',
+  phone TEXT, monthly_salary REAL DEFAULT 0, salesman_id INTEGER, active INTEGER DEFAULT 1, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS staff_attendance (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, staff_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'present',
+  notes TEXT, UNIQUE(date, staff_id)
+);
+CREATE TABLE IF NOT EXISTS staff_advances (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, staff_id INTEGER NOT NULL, amount REAL DEFAULT 0,
+  mode TEXT DEFAULT 'cash', notes TEXT, created_by INTEGER, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS staff_salaries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, staff_id INTEGER NOT NULL, base_salary REAL DEFAULT 0,
+  advances_deducted REAL DEFAULT 0, shortfall_deducted REAL DEFAULT 0, net_paid REAL DEFAULT 0,
+  mode TEXT DEFAULT 'cash', notes TEXT, created_by INTEGER, created_at TEXT, UNIQUE(month, staff_id)
 );
 CREATE TABLE IF NOT EXISTS settlement_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT, settlement_id INTEGER, product_id INTEGER, issued_qty REAL,
-  remaining_qty REAL, sold_qty REAL, rate REAL, cost_rate REAL, sold_value REAL
+  remaining_qty REAL, sold_qty REAL, rate REAL, cost_rate REAL, sold_value REAL, batch_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS settlement_credits (id INTEGER PRIMARY KEY AUTOINCREMENT, settlement_id INTEGER, customer_id INTEGER, amount REAL);
 CREATE TABLE IF NOT EXISTS settlement_recoveries (id INTEGER PRIMARY KEY AUTOINCREMENT, settlement_id INTEGER, customer_id INTEGER, amount REAL);
 CREATE TABLE IF NOT EXISTS payments (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, customer_id INTEGER, amount REAL, mode TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER DEFAULT 1, date TEXT NOT NULL, customer_id INTEGER, amount REAL, mode TEXT,
   ref TEXT, notes TEXT, source TEXT, created_by INTEGER, created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS expenses (
@@ -163,7 +210,21 @@ CREATE INDEX IF NOT EXISTS idx_jl_party ON journal_lines (party_type, party_id);
 CREATE INDEX IF NOT EXISTS idx_jl_acct ON journal_lines (account_code);
 CREATE INDEX IF NOT EXISTS idx_sales_date ON sales (date);
 CREATE INDEX IF NOT EXISTS idx_settle_date ON settlements (date);
-CREATE INDEX IF NOT EXISTS idx_moves ON stock_moves (ref_type, ref_id);
+CREATE TABLE IF NOT EXISTS leakage_months (
+  month TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'open',
+  closed_at TEXT,
+  closed_by INTEGER
+);
+CREATE TABLE IF NOT EXISTS leakage_reconciliations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  month TEXT NOT NULL UNIQUE,
+  comp_received REAL DEFAULT 0,
+  reconciled_by INTEGER,
+  reconciled_at TEXT,
+  notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_leak_recon ON leakage_reconciliations (month);
 `;
 
 export const ACCOUNTS = [
@@ -183,6 +244,10 @@ export const ACCOUNTS = [
   ['6010', 'Other Expenses', 'expense'],
   ['6020', 'Cash Short / Excess', 'expense'],
   ['6030', 'Damage & Stock Loss', 'expense'],
+  ['6040', 'Vehicle Maintenance', 'expense'],
+  ['6050', 'Staff Salaries & Wages', 'expense'],
+  ['1310', 'Staff Advances', 'asset'],
+  ['4030', 'Company Claims / Recoveries', 'income'],
 ];
 
 export const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -259,6 +324,38 @@ export async function stockQty(env, productId, locType, locId) {
   return r2(row?.qty || 0);
 }
 
+export async function getOrCreateBatch(env, productId, batchNumber, expiryDate, supplierId, purchaseId) {
+  const bn = (batchNumber || '').trim();
+  const ed = (expiryDate || '').trim() || null;
+  const existing = await one(env, 'SELECT id FROM batches WHERE product_id=? AND COALESCE(batch_number,\'\')=? AND COALESCE(expiry_date,\'\')=?', productId, bn, ed || '');
+  if (existing) return existing.id;
+  const r = await run(env, 'INSERT INTO batches (product_id, batch_number, expiry_date, supplier_id, purchase_id, created_at) VALUES (?,?,?,?,?,?)', productId, bn || null, ed, supplierId || null, purchaseId || null, new Date().toISOString());
+  return r.meta.last_row_id;
+}
+
+export async function addBatchStock(env, batchId, locType, locId, delta) {
+  await run(env,
+    `INSERT INTO stock_batches (batch_id, loc_type, loc_id, qty) VALUES (?,?,?,?)
+     ON CONFLICT(batch_id, loc_type, loc_id) DO UPDATE SET qty = qty + excluded.qty`,
+    batchId, locType, locId, r2(delta)
+  );
+}
+
+export async function batchStockQty(env, batchId, locType, locId) {
+  const row = await one(env, 'SELECT qty FROM stock_batches WHERE batch_id = ? AND loc_type = ? AND loc_id = ?', batchId, locType, locId);
+  return r2(row?.qty || 0);
+}
+
+export async function batchStockByProduct(env, productId, locType, locId) {
+  return await q(env,
+    `SELECT sb.batch_id, b.batch_number, b.expiry_date, sb.qty
+     FROM stock_batches sb JOIN batches b ON b.id = sb.batch_id
+     WHERE b.product_id = ? AND sb.loc_type = ? AND sb.loc_id = ? AND sb.qty <> 0
+     ORDER BY b.expiry_date, b.batch_number`,
+    productId, locType, locId
+  );
+}
+
 export async function stockValue(env, locType, locId) {
   const rows = await q(
     env,
@@ -281,6 +378,65 @@ export async function ensureSchema(env) {
   const statements = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);
   const db = getDB(env);
   await db.batch(statements.map((s) => db.prepare(s)));
+  const alters = [
+    'ALTER TABLE issuances ADD COLUMN empty_issued INTEGER DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN empty_issued INTEGER DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN empty_returned INTEGER DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN empty_missing INTEGER DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN empty_rate REAL DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN empty_charge REAL DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN empty_counter INTEGER DEFAULT 0',
+    "ALTER TABLE settlements ADD COLUMN discount_type TEXT DEFAULT 'rs'",
+    'ALTER TABLE settlements ADD COLUMN discount_input REAL DEFAULT 0',
+    'ALTER TABLE settlements ADD COLUMN discount REAL DEFAULT 0',
+    'ALTER TABLE products ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE purchases ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE issuances ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE sales ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE settlements ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE payments ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE claims ADD COLUMN company_id INTEGER DEFAULT 1',
+    'ALTER TABLE purchase_items ADD COLUMN batch_number TEXT',
+    'ALTER TABLE purchase_items ADD COLUMN expiry_date TEXT',
+    'ALTER TABLE purchase_items ADD COLUMN batch_id INTEGER',
+    'ALTER TABLE issuance_items ADD COLUMN batch_id INTEGER',
+    'ALTER TABLE settlement_items ADD COLUMN batch_id INTEGER',
+    'ALTER TABLE stock_moves ADD COLUMN batch_id INTEGER',
+    'ALTER TABLE stock_adjustments ADD COLUMN batch_id INTEGER',
+    'ALTER TABLE purchase_items ADD COLUMN free_qty REAL DEFAULT 0',
+  ];
+  for (const sql of alters) {
+    try { await run(env, sql); } catch {}
+  }
+  try {
+    await run(env, "INSERT OR IGNORE INTO companies (id, name, code, active) VALUES (1, 'Cola Next', 'CN', 1)");
+    await run(env, "INSERT OR IGNORE INTO companies (id, name, code, active) VALUES (2, 'Shezan', 'SHZ', 1)");
+  } catch {}
+  for (const [code, name, type] of ACCOUNTS) {
+    try { await run(env, 'INSERT OR IGNORE INTO accounts (code, name, type) VALUES (?,?,?)', code, name, type); } catch {}
+  }
+  // Remove legacy UNIQUE(date, van_id) constraint so a van can do multiple trips in one day
+  try {
+    const issMeta = await one(env, "SELECT sql FROM sqlite_master WHERE type='table' AND name='issuances'");
+    if (issMeta?.sql && issMeta.sql.includes('UNIQUE(date, van_id)')) {
+      await db.batch([
+        db.prepare(`CREATE TABLE issuances_mig (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, van_id INTEGER, salesman_id INTEGER, route_id INTEGER, warehouse_id INTEGER, total_value REAL DEFAULT 0, total_qty REAL DEFAULT 0, empty_issued INTEGER DEFAULT 0, notes TEXT, created_by INTEGER, created_at TEXT)`),
+        db.prepare(`INSERT INTO issuances_mig (id, date, van_id, salesman_id, route_id, warehouse_id, total_value, total_qty, empty_issued, notes, created_by, created_at) SELECT id, date, van_id, salesman_id, route_id, warehouse_id, total_value, total_qty, COALESCE(empty_issued,0), notes, created_by, created_at FROM issuances`),
+        db.prepare(`DROP TABLE issuances`),
+        db.prepare(`ALTER TABLE issuances_mig RENAME TO issuances`),
+      ]);
+    }
+    const stlMeta = await one(env, "SELECT sql FROM sqlite_master WHERE type='table' AND name='settlements'");
+    if (stlMeta?.sql && stlMeta.sql.includes('UNIQUE(date, van_id)')) {
+      await db.batch([
+        db.prepare(`CREATE TABLE settlements_mig (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, van_id INTEGER, salesman_id INTEGER, route_id INTEGER, issuance_id INTEGER UNIQUE, sales_value REAL DEFAULT 0, cost_value REAL DEFAULT 0, discount_type TEXT DEFAULT 'rs', discount_input REAL DEFAULT 0, discount REAL DEFAULT 0, credit_sales REAL DEFAULT 0, cash_sales REAL DEFAULT 0, recovery REAL DEFAULT 0, fuel REAL DEFAULT 0, other_expense REAL DEFAULT 0, expenses REAL DEFAULT 0, prev_outstanding REAL DEFAULT 0, total_receivable REAL DEFAULT 0, cash_received REAL DEFAULT 0, closing_balance REAL DEFAULT 0, empty_issued INTEGER DEFAULT 0, empty_returned INTEGER DEFAULT 0, empty_missing INTEGER DEFAULT 0, empty_rate REAL DEFAULT 0, empty_charge REAL DEFAULT 0, empty_counter INTEGER DEFAULT 0, status TEXT DEFAULT 'draft', notes TEXT, created_by INTEGER, posted_by INTEGER, posted_at TEXT, created_at TEXT)`),
+        db.prepare(`INSERT INTO settlements_mig (id, date, van_id, salesman_id, route_id, issuance_id, sales_value, cost_value, discount_type, discount_input, discount, credit_sales, cash_sales, recovery, fuel, other_expense, expenses, prev_outstanding, total_receivable, cash_received, closing_balance, empty_issued, empty_returned, empty_missing, empty_rate, empty_charge, empty_counter, status, notes, created_by, posted_by, posted_at, created_at) SELECT id, date, van_id, salesman_id, route_id, issuance_id, sales_value, cost_value, COALESCE(discount_type,'rs'), COALESCE(discount_input,0), COALESCE(discount,0), credit_sales, cash_sales, recovery, fuel, other_expense, expenses, prev_outstanding, total_receivable, cash_received, closing_balance, COALESCE(empty_issued,0), COALESCE(empty_returned,0), COALESCE(empty_missing,0), COALESCE(empty_rate,0), COALESCE(empty_charge,0), COALESCE(empty_counter,0), status, notes, created_by, posted_by, posted_at, created_at FROM settlements`),
+        db.prepare(`DROP TABLE settlements`),
+        db.prepare(`ALTER TABLE settlements_mig RENAME TO settlements`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_settle_date ON settlements (date)`),
+      ]);
+    }
+  } catch {}
   const row = await one(env, 'SELECT COUNT(*) AS n FROM users');
   if (!row || row.n === 0) await seed(env);
 }

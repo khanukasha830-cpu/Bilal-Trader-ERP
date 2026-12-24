@@ -36,24 +36,26 @@ export function operationRoutes(app) {
     const pfField = (label, inner, req = false) => html`<div class="pf-field"><label>${label}${req ? raw('<i>*</i>') : ''}</label>${inner}</div>`;
     const whs = await q(c.env, 'SELECT id, name FROM warehouses');
 
+    const topBar = html`
+      <div class="pf-row r1" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+        ${pfField('Van', html`<select class="control" name="van_pick" id="van_pick">${vans.map((v) => html`<option value="${v.id}" ${v.id === selectedVan ? raw('selected') : ''}>${v.number}</option>`)}</select>`)}
+        ${pfField('Date', html`<input class="control" type="date" name="date_pick" id="date_pick" value="${date}" />`)}
+        ${pfField('Salesman', html`<input class="control locked" type="text" name="salesman_name" value="${asg?.salesman_name || ''}" readonly />`)}
+        ${pfField('Route', html`<input class="control locked" type="text" name="route_name" value="${asg?.route_name || ''}" readonly />`)}
+        ${pfField('Warehouse', html`<select class="control" name="warehouse_id" form="issForm">${whs.map((w) => html`<option value="${w.id}" ${String(w.id) === '1' ? raw('selected') : ''}>${w.name}</option>`)}</select>`)}
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin:0 0 12px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px">
+        <span>Pending Closing Balance</span>
+        <b class="mono" style="color:${pendingClosing > 0 ? 'var(--red)' : 'inherit'}">${money(pendingClosing)}</b>
+      </div>`;
+
     const form = existing
-      ? html`<div class="msg ok">Stock already issued to this van for ${niceDate(date)} (Slip ${existing.id}). Duplicate issuance is blocked.</div>
+      ? html`${topBar}<div class="msg ok">Stock already issued to this van for ${niceDate(date)} (Slip ${existing.id}). Duplicate issuance is blocked.</div>
         <div class="rowline"><a class="btn primary" href="/issuance/${existing.id}">View Issuance Slip</a>
         ${existing.warehouse_id ? html`<a class="btn" href="/settlement/new?van=${selectedVan}&date=${date}">Go to Van Settlement</a>` : ''}</div>`
-      : html`<form method="post" action="/issuance">
+      : html`${topBar}<form method="post" action="/issuance" id="issForm">
         <input type="hidden" name="date" value="${date}" />
         <input type="hidden" name="van_id" value="${selectedVan}" />
-        <div class="pf-row r1" style="grid-template-columns:repeat(5,minmax(0,1fr))">
-          ${pfField('Van', html`<select class="control" name="van_pick" id="van_pick">${vans.map((v) => html`<option value="${v.id}" ${v.id === selectedVan ? raw('selected') : ''}>${v.number}</option>`)}</select>`)}
-          ${pfField('Date', html`<input class="control" type="date" name="date_pick" id="date_pick" value="${date}" />`)}
-          ${pfField('Salesman', html`<input class="control locked" type="text" name="salesman_name" value="${asg?.salesman_name || ''}" readonly />`)}
-          ${pfField('Route', html`<input class="control locked" type="text" name="route_name" value="${asg?.route_name || ''}" readonly />`)}
-          ${pfField('Warehouse', html`<select class="control" name="warehouse_id">${whs.map((w) => html`<option value="${w.id}" ${String(w.id) === '1' ? raw('selected') : ''}>${w.name}</option>`)}</select>`)}
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin:0 0 12px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px">
-          <span>Pending Closing Balance</span>
-          <b class="mono" style="color:${pendingClosing > 0 ? 'var(--red)' : 'inherit'}">${money(pendingClosing)}</b>
-        </div>
         <div class="table-wrap"><table class="table items" id="issTable"><thead>${tableHead(['SKU', 'Product', ['Available Stock', 'num'], 'Issue Qty', ['Rate (Rs)', 'num'], ['Amount (Rs)', 'num']])}</thead>
           <tbody>${lines}</tbody></table></div>
         <div class="form-footer">

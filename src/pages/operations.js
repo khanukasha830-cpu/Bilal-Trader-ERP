@@ -1,7 +1,7 @@
 import { html, raw } from 'hono/html';
-import { q, one, run, r2, postJournal, addStock, logAction, todayPK, partyBalance, stockValue } from '../db.js';
+import { q, one, run, r2, postJournal, addStock, logAction, todayPK, partyBalance, stockValue, salesmanOutstanding } from '../db.js';
 import { num, money, amount, niceDate, assignmentFor, getIssuance, nextNo, backWith } from '../lib.js';
-import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, statusBadge, flowBar } from '../ui.js';
+import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, statusBadge, flowBar, iconSvg } from '../ui.js';
 
 const WRITE = ['admin', 'manager'];
 const guard = (c, roles = WRITE) => (roles.includes(c.get('user').role) ? null : c.text('You do not have permission for this action.', 403));
@@ -14,6 +14,7 @@ export function operationRoutes(app) {
     const vans = await q(c.env, 'SELECT * FROM vans WHERE active = 1 ORDER BY number');
     const selectedVan = num(c.req.query('van')) || vans[0]?.id || 0;
     const asg = selectedVan ? await assignmentFor(c.env, date, selectedVan) : null;
+    const pendingClosing = asg?.salesman_id ? await salesmanOutstanding(c.env, asg.salesman_id) : 0;
     const products = await q(c.env, `SELECT p.*, COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) AS wh
       FROM products p WHERE p.active = 1 ORDER BY p.name`);
     const existing = selectedVan ? await getIssuance(c.env, date, selectedVan) : null;
@@ -28,9 +29,12 @@ export function operationRoutes(app) {
       <td>${p.name}</td>
       <td class="num mono">${amount(p.wh)}</td>
       <td><input type="number" min="0" step="1" name="qty[${p.id}]" value="0" class="qtyin" data-pid="${p.id}" /></td>
-      <td><input type="number" min="0" step="0.01" name="rate[${p.id}]" value="${p.sale_rate}" class="ratein" data-pid="${p.id}" /></td>
+      <td><input type="number" min="0" step="0.01" name="rate[${p.id}]" value="${p.sale_rate}" class="ratein" data-pid="${p.id}" readonly title="Rate is locked from the product selling rate" /></td>
       <td class="num mono" id="val_${p.id}">0</td>
     </tr>`);
+
+    const pfField = (label, inner, req = false) => html`<div class="pf-field"><label>${label}${req ? raw('<i>*</i>') : ''}</label>${inner}</div>`;
+    const whs = await q(c.env, 'SELECT id, name FROM warehouses');
 
     const form = existing
       ? html`<div class="msg ok">Stock already issued to this van for ${niceDate(date)} (Slip ${existing.id}). Duplicate issuance is blocked.</div>
@@ -39,32 +43,44 @@ export function operationRoutes(app) {
       : html`<form method="post" action="/issuance">
         <input type="hidden" name="date" value="${date}" />
         <input type="hidden" name="van_id" value="${selectedVan}" />
-        <div class="formgrid" style="padding:0 18px 14px">
-          ${selectField('Van', 'van_pick', vans.map((v) => [v.id, v.number]), { selected: selectedVan })}
-          ${field('Date', 'date_pick', { type: 'date', value: date })}
-          ${field('Salesman', 'salesman_name', { value: asg?.salesman_name || '', readonly: true })}
-          ${field('Route', 'route_name', { value: asg?.route_name || '', readonly: true })}
-          ${selectField('Warehouse', 'warehouse_id', (await q(c.env, 'SELECT id, name FROM warehouses')).map((w) => [w.id, w.name]), { selected: 1 })}
+        <div class="pf-row r1" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+          ${pfField('Van', html`<select class="control" name="van_pick" id="van_pick">${vans.map((v) => html`<option value="${v.id}" ${v.id === selectedVan ? raw('selected') : ''}>${v.number}</option>`)}</select>`)}
+          ${pfField('Date', html`<input class="control" type="date" name="date_pick" id="date_pick" value="${date}" />`)}
+          ${pfField('Salesman', html`<input class="control locked" type="text" name="salesman_name" value="${asg?.salesman_name || ''}" readonly />`)}
+          ${pfField('Route', html`<input class="control locked" type="text" name="route_name" value="${asg?.route_name || ''}" readonly />`)}
+          ${pfField('Warehouse', html`<select class="control" name="warehouse_id">${whs.map((w) => html`<option value="${w.id}" ${String(w.id) === '1' ? raw('selected') : ''}>${w.name}</option>`)}</select>`)}
         </div>
-        <table class="table items"><thead>${tableHead(['SKU', 'Product', ['Available Stock', 'num'], 'Issue Qty', ['Rate (Rs)', 'num'], ['Amount (Rs)', 'num']])}</thead>
-          <tbody>${lines}</tbody></table>
-        <div class="cardfoot">
-          <span class="small muted">One issuance slip per van per day.</span>
-          <div class="rowline">
-            <span class="total">Total Issuance Value: <b id="issTotal" class="mono">Rs 0</b></span>
-            <button class="btn primary" type="submit">Generate issuance slip</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin:0 0 12px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px">
+          <span>Pending Closing Balance</span>
+          <b class="mono" style="color:${pendingClosing > 0 ? 'var(--red)' : 'inherit'}">${money(pendingClosing)}</b>
+        </div>
+        <div class="table-wrap"><table class="table items" id="issTable"><thead>${tableHead(['SKU', 'Product', ['Available Stock', 'num'], 'Issue Qty', ['Rate (Rs)', 'num'], ['Amount (Rs)', 'num']])}</thead>
+          <tbody>${lines}</tbody></table></div>
+        <div class="form-footer">
+          <span class="small muted">One issuance slip per van per day. Rates are locked from the product selling rate.</span>
+          <div class="rowline" style="gap:14px">
+            <span style="font-size:13px;color:#6b5862">Total Issuance Value: <b id="issTotal" class="mono" style="color:var(--wine)">Rs 0</b></span>
+            <button class="primary recv-btn" type="submit">${raw(iconSvg('issuance'))} Generate issuance slip</button>
           </div>
         </div>
       </form>`;
 
-    const listRows = list.map((i) => html`<tr><td>${i.number}</td><td>${i.salesman || '-'}</td><td>${i.route || '-'}</td>
+    const listRows = list.map((i) => html`<tr><td><b>${i.number}</b></td><td>${i.salesman || '-'}</td><td>${i.route || '-'}</td>
       <td class="num">${i.lines}</td><td class="num mono">${money(i.total_value)}</td>
-      <td>${i.settled ? badge('Settled', 'ok') : badge('Pending', 'warn')}</td>
+      <td>${i.settled ? badge('Settled', 'ok round') : badge('Pending', 'warn round')}</td>
       <td><a class="btn sm" href="/issuance/${i.id}">Slip</a> <a class="btn sm" href="/settlement/new?van=${i.van_id}&date=${i.date}">Settle</a></td></tr>`);
+
+    const transferPanel = html`<section class="panel purchase-panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('truck'))}</div><div><h2>Van-Wise Stock Transfer Record · ${niceDate(date)}</h2><p>Issued slips for the selected date</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Van', 'Salesman', 'Route', ['Lines', 'num'], ['Value', 'num'], 'Status', ''])}</thead>
+        <tbody>${listRows.length ? listRows : html`<tr><td colspan="7"><div class="empty-state">${raw(iconSvg('truck'))}<b>No records found.</b><span>No issuance for this date.</span></div></td></tr>`}</tbody></table></div>
+      <div class="catfoot">${listRows.length ? `Showing 1–${listRows.length} of ${listRows.length} slips` : 'No issuance for this date.'}</div>
+    </section>`;
 
     return c.html(layout({
       user, active: '/issuance', title: 'Morning Stock Issuance',
       subtitle: 'Load vans with stock and generate the issuance slip',
+      hero: true, heroIcon: 'issuance',
       ok: c.req.query('ok'), err: c.req.query('err'),
       children: html`
         ${flowBar('/issuance')}
@@ -74,10 +90,11 @@ export function operationRoutes(app) {
           ${stat('Warehouse Stock', money(await stockValue(c.env, 'warehouse', 1)), '', 'green')}
           ${stat('Pending Settlements', String(list.filter((x) => !x.settled).length), '', 'red')}
         </div>
-        ${card('Stock Issuance Slip Creation', form, { hint: 'Quantities are checked against warehouse stock' })}
-        <div style="height:14px"></div>
-        ${card('Van-Wise Stock Transfer Record · ' + niceDate(date), html`<table class="table"><thead>${tableHead(['Van', 'Salesman', 'Route', ['Lines', 'num'], ['Value', 'num'], 'Status', ''])}</thead>
-          <tbody>${listRows.length ? listRows : emptyRow(7, 'No issuance for this date.')}</tbody></table>`, { tight: true })}
+        <section class="panel">
+          <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('issuance'))}</div><div><h2>Stock Issuance Slip Creation</h2><p>Quantities are checked against warehouse stock · rates are locked</p></div></div>
+          ${form}
+        </section>
+        ${transferPanel}
         <script>
         function recalcIssue(){
           var total = 0;
@@ -95,7 +112,7 @@ export function operationRoutes(app) {
         if(vp) vp.addEventListener('change', function(){ var u = new URL(location.href); u.searchParams.set('van', vp.value); if(document.getElementById('date_pick')) u.searchParams.set('date', document.getElementById('date_pick').value); location.href = u.toString(); });
         var dp = document.getElementById('date_pick');
         if(dp) dp.addEventListener('change', function(){ var u = new URL(location.href); u.searchParams.set('date', dp.value); if(vp) u.searchParams.set('van', vp.value); location.href = u.toString(); });
-        recalcIssue();
+        window.addEventListener('DOMContentLoaded', recalcIssue);
         </script>`,
     }));
   });
@@ -119,13 +136,13 @@ export function operationRoutes(app) {
       if (!m) continue;
       const pid = num(m[1]);
       const qn = num(b[`qty[${pid}]`]);
-      const rate = num(b[`rate[${pid}]`]);
       if (qn <= 0) continue;
       const prod = await one(c.env, 'SELECT * FROM products WHERE id = ?', pid);
       if (!prod) continue;
       const available = num((await one(c.env, `SELECT qty FROM stock WHERE product_id=? AND loc_type='warehouse' AND loc_id=?`, pid, whId))?.qty);
       if (qn > available) return backWith(c, `/issuance?van=${vanId}&date=${date}`, 'err', `Not enough stock for ${prod.name}. Available: ${available}.`);
-      rows.push({ pid, qn, rate: rate || num(prod.sale_rate), cost: num(prod.purchase_rate), name: prod.name });
+      // Rate is locked: always use the product selling rate, not the posted value.
+      rows.push({ pid, qn, rate: num(prod.sale_rate), cost: num(prod.purchase_rate), name: prod.name });
     }
     if (!rows.length) return backWith(c, `/issuance?van=${vanId}&date=${date}`, 'err', 'Enter at least one product quantity.');
 
@@ -165,6 +182,7 @@ export function operationRoutes(app) {
     if (!iss) return c.notFound();
     const items = await q(c.env, 'SELECT ii.*, p.name, p.sku, p.pack_size FROM issuance_items ii JOIN products p ON p.id=ii.product_id WHERE ii.issuance_id=? ORDER BY p.name', id);
     const settle = await one(c.env, 'SELECT id FROM settlements WHERE issuance_id = ?', id);
+    const pendingClosing = iss.salesman_id ? await salesmanOutstanding(c.env, iss.salesman_id) : 0;
 
     return c.html(layout({
       user, active: '/issuance', title: 'Stock Issuance Slip', subtitle: `Slip #ISS-${String(iss.id).padStart(4, '0')} · ${niceDate(iss.date)}`,
@@ -177,6 +195,10 @@ export function operationRoutes(app) {
         <div class="kv">
           <div><span>Van Number</span><b>${iss.number}</b></div><div><span>Salesman</span><b>${iss.salesman || '-'}</b></div>
           <div><span>Route</span><b>${iss.route || '-'}</b></div><div><span>Warehouse</span><b>${iss.warehouse || '-'}</b></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin:10px 0 12px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px">
+          <span>Pending Closing Balance</span>
+          <b class="mono" style="color:${pendingClosing > 0 ? 'var(--red)' : 'inherit'}">${money(pendingClosing)}</b>
         </div>
         <table class="table"><thead>${tableHead(['#', 'Product', 'SKU', ['Qty', 'num'], ['Rate', 'num'], ['Value', 'num']])}</thead>
           <tbody>${items.map((it, i) => html`<tr><td>${i + 1}</td><td>${it.name}</td><td class="mono small">${it.sku}</td>
@@ -201,68 +223,87 @@ export function operationRoutes(app) {
     const recent = await q(c.env, `SELECT s.*, cu.name AS customer FROM sales s LEFT JOIN customers cu ON cu.id=s.customer_id
       ORDER BY s.id DESC LIMIT 12`);
 
+    const pfField = (label, inner, req = false) => html`<div class="pf-field"><label>${label}${req ? raw('<i>*</i>') : ''}</label>${inner}</div>`;
+
     return c.html(layout({
       user, active: '/pos', title: 'Counter Sales / POS',
       subtitle: 'Cash and credit invoices with automatic stock and ledger update',
+      hero: true, heroIcon: 'pos',
+      actions: html`<a class="btn primary" href="/pos">${raw(iconSvg('plus'))} New Sale</a>`.toString(),
       ok: c.req.query('ok'), err: c.req.query('err'),
       children: html`${flowBar('/pos')}
       <form method="post" action="/pos" id="posForm">
         <div class="grid g23">
           <div class="grid">
-            ${card('Invoice Items', html`<table class="table items" id="posTable">
-              <thead>${tableHead(['Product', ['Available', 'num'], 'Qty', 'Rate', 'Disc %', ['Amount', 'num'], ''])}</thead>
-              <tbody id="posBody">
-                <tr>
-                  <td><select name="items[0][product_id]" onchange="pickProduct(this)" class="pselect">
-                    ${products.map((p) => html`<option value="${p.id}" data-rate="${p.sale_rate}" data-stock="${p.wh}">${p.name} (${p.sku})</option>`)}
-                  </select></td>
-                  <td class="num mono stockcell">${amount(products[0]?.wh || 0)}</td>
-                  <td><input type="number" min="0" step="1" name="items[0][qty]" value="1" class="qin" /></td>
-                  <td><input type="number" min="0" step="0.01" name="items[0][rate]" value="${products[0]?.sale_rate || 0}" class="rin" /></td>
-                  <td><input type="number" min="0" step="0.01" name="items[0][disc]" value="0" class="din" /></td>
-                  <td class="num mono amtcell">0</td>
-                  <td><button type="button" class="btn sm" onclick="removeRow(this);recalcPos()">×</button></td>
-                </tr>
-              </tbody></table>
-              <div class="rowline" style="margin-top:8px"><button type="button" class="btn sm" onclick="addPosRow()">+ Add Product</button></div>
+            <section class="panel">
+              <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('pos'))}</div><div><h2>Invoice Items</h2><p>Add products to create invoice</p></div></div>
+              <div class="table-wrap"><table class="table items" id="posTable">
+                <thead>${tableHead(['Product', ['Available', 'num'], 'Qty', 'Rate', 'Disc %', ['Amount', 'num'], ''])}</thead>
+                <tbody id="posBody">
+                  <tr>
+                    <td><select name="items[0][product_id]" onchange="pickProduct(this)" class="pselect">
+                      ${products.map((p) => html`<option value="${p.id}" data-rate="${p.sale_rate}" data-stock="${p.wh}">${p.name} (${p.sku})</option>`)}
+                    </select></td>
+                    <td class="num mono stockcell"><span class="stockpill">${amount(products[0]?.wh || 0)}</span></td>
+                    <td><input type="number" min="0" step="1" name="items[0][qty]" value="1" class="qin" /></td>
+                    <td><input type="number" min="0" step="0.01" name="items[0][rate]" value="${products[0]?.sale_rate || 0}" class="rin" /></td>
+                    <td><input type="number" min="0" step="0.01" name="items[0][disc]" value="0" class="din" /></td>
+                    <td class="num mono amtcell">0</td>
+                    <td><button type="button" class="line-remove" title="Remove line" aria-label="Remove line" onclick="removeRow(this);recalcPos()">×</button></td>
+                  </tr>
+                </tbody></table></div>
+              <div class="rowline" style="margin-top:14px"><button type="button" class="soft-btn pos-add" onclick="addPosRow()">${raw(iconSvg('plus'))} Add Product</button></div>
               <template id="posRow"><tr>
                 <td><select name="items[__i__][product_id]" onchange="pickProduct(this)" class="pselect">
                   ${products.map((p) => html`<option value="${p.id}" data-rate="${p.sale_rate}" data-stock="${p.wh}">${p.name} (${p.sku})</option>`)}
                 </select></td>
-                <td class="num mono stockcell">${amount(products[0]?.wh || 0)}</td>
+                <td class="num mono stockcell"><span class="stockpill">0</span></td>
                 <td><input type="number" min="0" step="1" name="items[__i__][qty]" value="1" class="qin" /></td>
                 <td><input type="number" min="0" step="0.01" name="items[__i__][rate]" value="0" class="rin" /></td>
                 <td><input type="number" min="0" step="0.01" name="items[__i__][disc]" value="0" class="din" /></td>
                 <td class="num mono amtcell">0</td>
-                <td><button type="button" class="btn sm" onclick="removeRow(this);recalcPos()">×</button></td></tr></template>`)}
-            ${card('Recent Counter Invoices', html`<table class="table"><thead>${tableHead(['Invoice', 'Customer', ['Total', 'num'], ['Credit', 'num'], ''])}</thead>
-              <tbody>${recent.map((s) => html`<tr><td class="mono">${s.invoice_no}</td><td>${s.customer || 'Walk-in'}</td>
-                <td class="num mono">${money(s.total)}</td><td class="num mono">${money(s.credit)}</td>
-                <td><a class="btn sm" href="/pos/receipt/${s.id}">Receipt</a></td></tr>`)}</tbody></table>`, { tight: true })}
+                <td><button type="button" class="line-remove" title="Remove line" aria-label="Remove line" onclick="removeRow(this);recalcPos()">×</button></td></tr></template>
+            </section>
+            <section class="panel purchase-panel">
+              <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('recovery'))}</div><div><h2>Recent Counter Invoices</h2><p>Latest counter sales records</p></div></div>
+              <div class="table-wrap"><table class="table"><thead>${tableHead(['Invoice', 'Customer', ['Total', 'num'], ['Credit', 'num'], 'Date'])}</thead>
+                <tbody>${recent.length ? recent.map((s) => html`<tr><td><a class="mono strong" href="/pos/receipt/${s.id}">${s.invoice_no}</a></td><td>${s.customer || 'Walk-in'}</td>
+                  <td class="num mono">${money(s.total)}</td><td class="num mono">${money(s.credit)}</td><td class="small muted">${niceDate(s.date)}</td></tr>`) : html`<tr><td colspan="5"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No records found.</b><span>Counter sale invoices will appear here.</span></div></td></tr>`}</tbody></table></div>
+            </section>
           </div>
           <div class="grid">
-            ${card('Customer & Payment', html`
-              <div class="grid">
-                ${selectField('Customer / Party', 'customer_id', customers.map((cu) => [cu.id, `${cu.name} (${cu.code})`]), { blank: 'Walk-in cash customer' })}
-                ${field('Date', 'date', { type: 'date', value: today, required: true })}
-                ${selectField('Sell From', 'loc', [['warehouse', 'Warehouse'], ['van', 'Van / Salesman stock']], { selected: 'warehouse' })}
-                ${selectField('Van (if selling from van)', 'van_id', vans.map((v) => [v.id, v.number]), { blank: '-' })}
-                <div class="formgrid">
-                  ${field('Bill Discount (Rs)', 'bill_discount', { type: 'number', step: '0.01', value: 0 })}
-                  ${field('Paid Now (Rs)', 'paid', { type: 'number', step: '0.01', value: 0 })}
-                </div>
-                ${selectField('Payment Mode', 'payment_mode', [['cash', 'Cash'], ['bank', 'Bank / Online']], { selected: 'cash' })}
-                <div class="kv" style="grid-template-columns:1fr;margin:4px 0">
-                  <div><span>Subtotal</span><b id="posSub">Rs 0</b></div>
-                  <div><span>Item Discount</span><b id="posItemDisc">Rs 0</b></div>
-                  <div><span>Bill Discount</span><b id="posBillDisc">Rs 0</b></div>
-                  <div><span>Net Total</span><b id="posTotal">Rs 0</b></div>
-                  <div><span>Paid</span><b id="posPaid">Rs 0</b></div>
-                  <div><span>Credit (Receivable)</span><b id="posCredit" style="color:var(--red)">Rs 0</b></div>
-                </div>
-                <div class="small muted" id="creditWarn"></div>
-                <button class="btn primary" type="submit" style="justify-content:center">Save Invoice & Generate Receipt</button>
-              </div>`, { hint: 'Credit sales check the customer credit limit' })}
+            <section class="panel">
+              <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('accounts'))}</div><div><h2>Customer &amp; Payment</h2><p>Credit sales check the customer credit limit</p></div></div>
+              <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+                ${pfField('Customer / Party', html`<select class="control" name="customer_id"><option value="">Walk-in cash customer</option>${customers.map((cu) => html`<option value="${cu.id}">${cu.name} (${cu.code})</option>`)}</select>`)}
+              </div>
+              <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+                ${pfField('Date', html`<input class="control" type="date" name="date" id="date" value="${today}" required />`, true)}
+              </div>
+              <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+                ${pfField('Sell From', html`<select class="control" name="loc"><option value="warehouse">Warehouse</option><option value="van">Van / Salesman stock</option></select>`)}
+              </div>
+              <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+                ${pfField('Van (if selling from van)', html`<select class="control" name="van_id"><option value="">-</option>${vans.map((v) => html`<option value="${v.id}">${v.number}</option>`)}</select>`)}
+              </div>
+              <div class="pf-row r1" style="grid-template-columns:1fr 1fr;margin-bottom:14px">
+                ${pfField('Bill Discount (Rs)', html`<input class="control" type="number" step="0.01" min="0" name="bill_discount" id="bill_discount" value="0" />`)}
+                ${pfField('Paid Now (Rs)', html`<input class="control" type="number" step="0.01" min="0" name="paid" id="paid" value="0" />`)}
+              </div>
+              <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+                ${pfField('Payment Mode', html`<select class="control" name="payment_mode"><option value="cash">Cash</option><option value="bank">Bank / Online</option></select>`)}
+              </div>
+              <div class="pos-sum">
+                <div><span>Subtotal</span><b id="posSub">Rs 0</b></div>
+                <div><span>Item Discount</span><b id="posItemDisc">Rs 0</b></div>
+                <div><span>Bill Discount</span><b id="posBillDisc">Rs 0</b></div>
+                <div><span>Net Total</span><b id="posTotal">Rs 0</b></div>
+                <div><span>Paid</span><b id="posPaid">Rs 0</b></div>
+                <div><span>Credit (Receivable)</span><b id="posCredit" style="color:var(--red)">Rs 0</b></div>
+              </div>
+              <div class="small muted" id="creditWarn" style="margin-bottom:12px"></div>
+              <button class="primary recv-btn" type="submit" style="width:100%;justify-content:center">${raw(iconSvg('receipt'))} Save Invoice &amp; Generate Receipt</button>
+            </section>
           </div>
         </div>
         <script>
@@ -270,7 +311,7 @@ export function operationRoutes(app) {
         function pickProduct(sel){
           var tr = sel.closest('tr'); var o = sel.options[sel.selectedIndex];
           tr.querySelector('.rin').value = o.dataset.rate;
-          tr.querySelector('.stockcell').textContent = fmt(parseFloat(o.dataset.stock)||0);
+          tr.querySelector('.stockpill').textContent = fmt(parseFloat(o.dataset.stock)||0);
           recalcPos();
         }
         function addPosRow(){
@@ -484,6 +525,7 @@ export function operationRoutes(app) {
     const vans = await q(c.env, 'SELECT * FROM vans WHERE active = 1 ORDER BY number');
     const selectedVan = num(c.req.query('van')) || vans[0]?.id || 0;
     const asg = selectedVan ? await assignmentFor(c.env, date, selectedVan) : null;
+    const pendingClosingBalance = asg?.salesman_id ? await salesmanOutstanding(c.env, asg.salesman_id) : 0;
     const products = await q(c.env, `SELECT p.*, COALESCE((SELECT qty FROM stock WHERE product_id=p.id AND loc_type='warehouse' AND loc_id=1),0) AS wh
       FROM products p WHERE p.active = 1 ORDER BY p.name`);
     const list = await q(c.env, `SELECT i.*, v.number, s.name AS salesman, r.name AS route,
@@ -491,7 +533,7 @@ export function operationRoutes(app) {
         (SELECT CASE WHEN EXISTS(SELECT 1 FROM settlements st WHERE st.issuance_id = i.id) THEN 1 ELSE 0 END) AS settled
       FROM issuances i LEFT JOIN vans v ON v.id=i.van_id LEFT JOIN salesmen s ON s.id=i.salesman_id LEFT JOIN routes r ON r.id=i.route_id
       WHERE i.date = ? ORDER BY v.number`, date);
-    return c.json({ date, vans, selectedVan, asg, products, list });
+    return c.json({ date, vans, selectedVan, asg, pendingClosingBalance, products, list });
   });
 
   // ---------- API: pos ----------

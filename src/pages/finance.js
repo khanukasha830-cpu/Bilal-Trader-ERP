@@ -248,7 +248,7 @@ export function financeRoutes(app) {
       <tfoot><tr><td colspan="3">Balances</td><td class="num mono">${money(cashBal + bankBal)}</td><td></td></tr></tfoot></table>`;
 
     const bodies = {
-      chart: chartTable,
+      chart: card('Chart of Accounts', chartTable, { tight: true, icon: 'accounts', hint: 'All accounts with debit, credit and balance' }),
       vouchers: html`${card('Create Voucher', voucherForm)}<div style="height:16px"></div>${card('Voucher Register (Journal)', journalTable, { tight: true })}`,
       ledger: html`${card('General Ledger', glTable, { tight: true })}<div style="height:16px"></div>${card('Cash & Bank Book', cashTable, { tight: true })}`,
       trial: html`${card('Trial Balance', trialTable, { tight: true, hint: 'All accounts, all dates' })}`,
@@ -267,7 +267,7 @@ export function financeRoutes(app) {
           ${stat('Net Profit', money(profit), 'Income − expenses', profit >= 0 ? 'green' : 'red')}
         </div>
         <div class="tabs">${TABS.map(([k, l]) => tabLink(k, l))}</div>
-        ${bodies[tab] || chartTable}`,
+        ${bodies[tab] || bodies.chart}`,
     }));
   });
 

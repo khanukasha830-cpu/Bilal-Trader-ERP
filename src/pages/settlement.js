@@ -1,7 +1,7 @@
 import { html, raw } from 'hono/html';
 import { q, one, run, r2, postJournal, addStock, logAction, todayPK, salesmanOutstanding, partyBalance } from '../db.js';
 import { num, money, amount, niceDate, assignmentFor, getIssuance, backWith } from '../lib.js';
-import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, statusBadge, flowBar } from '../ui.js';
+import { layout, card, stat, field, selectField, badge, tableHead, emptyRow, statusBadge, flowBar, iconSvg } from '../ui.js';
 
 const WRITE = ['admin', 'manager'];
 const guard = (c, roles = WRITE) => (roles.includes(c.get('user').role) ? null : c.text('You do not have permission for this action.', 403));
@@ -93,7 +93,7 @@ export function settlementRoutes(app) {
       user, active: '/settlement', title: 'Van Settlement Management',
       subtitle: 'Daily stock reconciliation, cash, credit, recovery and cash shortage',
       ok: c.req.query('ok'), err: c.req.query('err'),
-      actions: html`<a class="btn primary" href="/settlement/new">+ New Settlement</a>`.toString(),
+      actions: html`<a class="btn primary" href="/settlement/new">${raw(iconSvg('plus'))} New Settlement</a>`.toString(),
       children: html`
         ${flowBar('/settlement')}
         <div class="grid g4" style="margin-bottom:16px">
@@ -102,14 +102,19 @@ export function settlementRoutes(app) {
           ${stat('Credit Sales', money(posted.reduce((t, s) => t + num(s.credit_sales), 0)), 'On party accounts', 'blue')}
           ${stat('Cash Shortage', money(posted.reduce((t, s) => t + Math.max(0, num(s.closing_balance)), 0)), 'Still receivable from salesmen', 'red')}
         </div>
-        <form method="get" action="/settlement" class="filters no-print">
-          <label class="field"><span>From</span><input type="date" name="from" value="${from}" /></label>
-          <label class="field"><span>To</span><input type="date" name="to" value="${to}" /></label>
-          <button class="btn dark" type="submit">Apply</button>
-          <a class="btn" href="/settlement">Today</a>
+        <form method="get" action="/settlement" class="dp-bar no-print">
+          <div class="dp-field">${raw(iconSvg('calendar'))}<input type="date" name="from" value="${from}" aria-label="From date" /></div>
+          <span class="dp-sep">→</span>
+          <div class="dp-field">${raw(iconSvg('calendar'))}<input type="date" name="to" value="${to}" aria-label="To date" /></div>
+          <button class="btn primary sm" type="submit">Apply</button>
+          <div class="dp-quick"><a class="dp-chip ${from === todayPK() && to === todayPK() ? 'on' : ''}" href="/settlement">Today</a></div>
         </form>
-        ${card('Settlement Register', html`<table class="table"><thead>${tableHead(['Date', 'Van', 'Salesman', ['Net Sales', 'num'], ['Cash', 'num'], ['Credit', 'num'], ['Recovery', 'num'], ['Expense', 'num'], ['Cash Recv.', 'num'], ['Closing', 'num'], 'Status', ''])}</thead>
-          <tbody>${rows.length ? rows : emptyRow(12, 'No settlements in this range.')}</tbody></table>`, { tight: true })}
+        <section class="panel purchase-panel">
+          <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('settlement'))}</div><div><h2>Settlement Register</h2><p>${from === to ? niceDate(from) : `${niceDate(from)} to ${niceDate(to)}`}</p></div></div>
+          <div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Van', 'Salesman', ['Net Sales', 'num'], ['Cash', 'num'], ['Credit', 'num'], ['Recovery', 'num'], ['Expense', 'num'], ['Cash Recv.', 'num'], ['Closing', 'num'], 'Status', ''])}</thead>
+            <tbody>${rows.length ? rows : html`<tr><td colspan="12"><div class="empty-state">${raw(iconSvg('settlement'))}<b>No records found.</b><span>No settlements in this range.</span></div></td></tr>`}</tbody></table></div>
+          <div class="catfoot">${rows.length ? `Showing 1–${rows.length} of ${rows.length} settlements` : 'No settlements in this range.'}</div>
+        </section>
         <div class="help">Closing balance = previous outstanding + cash sales + recovery − expenses − actual cash received. A positive closing balance is a cash shortage. A negative value is excess cash.</div>`,
     }));
   });
@@ -204,6 +209,7 @@ export function settlementRoutes(app) {
           <div class="grid">
             ${card('Settlement Summary', html`
               <div class="kv" style="grid-template-columns:1fr">
+                ${prev !== 0 ? html`<div><span><b>Opening Balance</b></span><b id="sumOpening" style="color:${prev > 0 ? 'var(--red)' : 'var(--green)'}">${money(prev)}</b></div>` : ''}
                 <div><span>Van</span><b>${asg?.van_number || '-'}</b></div>
                 <div><span>Salesman</span><b>${asg?.salesman_name || '-'}</b></div>
                 <div><span>Route</span><b>${asg?.route_name || '-'}</b></div>
@@ -213,7 +219,7 @@ export function settlementRoutes(app) {
                 <div><span>Recovery</span><b id="sumRec">Rs 0</b></div>
                 <div><span>Fuel Expense</span><b id="sumFuel">Rs 0</b></div>
                 <div><span>Other Expense</span><b id="sumOther">Rs 0</b></div>
-                <div><span>Previous Outstanding</span><b>${money(prev)}</b></div>
+                <div><span>Previous Outstanding (Opening Balance)</span><b>${money(prev)}</b></div>
                 <div style="border-top:2px solid var(--ink);margin-top:6px;padding-top:6px"><span><b>Total Receivable</b></span><b id="sumReceivable">Rs 0</b></div>
                 <div><span>Actual Cash Received</span><b id="sumReceived">Rs 0</b></div>
                 <div><span>Short / Excess Cash</span><b id="sumClosing" style="color:var(--red)">Rs 0</b></div>
@@ -297,7 +303,7 @@ export function settlementRoutes(app) {
           else { hint.textContent = 'Cash matches the total receivable.'; hint.style.color = ''; }
         }
         document.addEventListener('input', function(e){ if(e.target.closest('#settleForm')) recalcSettlement(); });
-        recalcSettlement();
+        window.addEventListener('DOMContentLoaded', recalcSettlement);
         </script>`,
     }));
   });
@@ -450,6 +456,7 @@ export function settlementRoutes(app) {
         <div class="kv">
           <div><span>Van Number</span><b>${s.number}</b></div><div><span>Salesman</span><b>${s.salesman || '-'}</b></div>
           <div><span>Route</span><b>${s.route || '-'}</b></div><div><span>Issuance Ref</span><b>ISS-${String(s.issuance_id).padStart(4, '0')}</b></div>
+          <div><span>Opening Balance</span><b>${money(s.prev_outstanding)}</b></div>
         </div>
         <table class="table"><thead>${tableHead(['Product', ['Issued', 'num'], ['Remaining', 'num'], ['Sold', 'num'], ['Rate', 'num'], ['Value', 'num']])}</thead>
           <tbody>${items.length ? items.map((it) => html`<tr><td>${it.name}</td><td class="num mono">${amount(it.issued_qty)}</td>
@@ -474,7 +481,7 @@ export function settlementRoutes(app) {
               <div><span>Cash Sales</span><b>${money(s.cash_sales)}</b></div>
               <div><span>Recovery</span><b>${money(s.recovery)}</b></div>
               <div><span>Expenses (Fuel ${money(s.fuel)} + Other ${money(s.other_expense)})</span><b>${money(s.expenses)}</b></div>
-              <div><span>Previous Outstanding</span><b>${money(s.prev_outstanding)}</b></div>
+              <div><span>Previous Outstanding (Opening Balance)</span><b>${money(s.prev_outstanding)}</b></div>
               <div style="border-top:2px solid var(--ink);padding-top:6px"><span><b>Total Receivable</b></span><b>${money(totalReceivable)}</b></div>
               <div><span>Cash Received</span><b>${money(s.cash_received)}</b></div>
               <div><span><b>${num(s.closing_balance) >= 0 ? 'Closing Balance (Short)' : 'Excess Cash'}</b></span><b style="color:${num(s.closing_balance) > 0 ? 'var(--red)' : 'var(--green)'}">${money(Math.abs(num(s.closing_balance)))}</b></div>

@@ -1,6 +1,6 @@
 import { html, raw } from 'hono/html';
 import { q, one, r2, todayPK, shiftDate, partyBalance } from '../db.js';
-import { num, money, amount, niceDate, backWith } from '../lib.js';
+import { num, money, amount, niceDate, backWith, overdueBills } from '../lib.js';
 import { layout, card, stat, badge, tableHead, emptyRow, statusBadge, iconSvg } from '../ui.js';
 import { signIn, signOut } from '../auth.js';
 
@@ -72,6 +72,20 @@ export function coreRoutes(app) {
   app.post('/logout', async (c) => {
     await signOut(c);
     return c.redirect('/login?ok=' + encodeURIComponent('You are signed out.'));
+  });
+
+  const apiLogin = async (c) => {
+    const f = await c.req.parseBody();
+    const user = await signIn(c, f.username, f.password);
+    if (!user) return c.json({ ok: false, error: 'Wrong username or password.' }, 401);
+    const { logAction } = await import('../db.js');
+    await logAction(c.env, user.id, user.username, 'auth.login', `${user.role} signed in`);
+    return c.json({ ok: true, user: { id: user.id, username: user.username, name: user.name, role: user.role } });
+  };
+  app.post('/api/login', apiLogin);
+  app.post('/api/logout', async (c) => {
+    await signOut(c);
+    return c.json({ ok: true });
   });
 
   app.get('/search', async (c) => {
@@ -208,18 +222,27 @@ export function coreRoutes(app) {
     const issuedPct = Math.min(100, Math.round((issuedCount / vanCount) * 100));
     const maxQty = Math.max(1, ...lowStock.map((p) => num(p.qty)));
 
+    const overdue = await overdueBills(c.env);
+    const overdueTable = html`<table class="table"><thead>${tableHead(['Bill Date', 'Due Date', 'Status', 'Customer', 'Bill', ['Outstanding', 'num'], ''])}</thead>
+      <tbody>${overdue.rows.length ? overdue.rows.map((b) => html`<tr><td>${niceDate(b.date)}</td>
+        <td>${niceDate(b.dueDate)}</td><td>${badge(`Not received · ${b.daysLate} day(s) late`, 'bad')}</td>
+        <td><a href="/customers/${b.customerId}"><b>${b.name}</b></a>${b.code ? html`<div class="small muted">${b.code}</div>` : ''}</td>
+        <td class="mono small">${b.label}</td><td class="num mono" style="color:var(--red)">${money(b.amount)}</td>
+        <td><a class="btn sm" href="/customers/${b.customerId}">Recover</a></td></tr>`) : html`<tr><td colspan="7"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No overdue bills.</b><span>No bill is past its due date.</span></div></td></tr>`}</tbody></table>`;
+
     const steps = [
       ['/issuance', 'truck', 'Morning issuance', 'Issue stock to vans'],
       ['/pos', 'receipt', 'Sales & POS', 'Record counter & spot sales'],
       ['/settlement', 'settlement', 'Van settlement', 'Close van and submit sales'],
       ['/recovery', 'coins', 'Credit recovery', 'Collect customer receivables'],
+      ['/reports', 'reports', 'Reports', 'View business reports'],
     ];
     const wf = steps.map(([href, ic, t, s], i) => html`${i ? html`<div class="wf-arrow">${raw(iconSvg('chevronRight'))}</div>` : ''}<a class="wf-step" href="${href}"><div class="wf-ic">${raw(iconSvg(ic))}</div><div><b>${t}</b><span>${s}</span></div></a>`);
 
     const recentTable = html`<table class="table"><thead>${tableHead(['Date', 'Van', 'Salesman', ['Sales', 'num'], ['Cash', 'num'], ['Closing', 'num'], 'Status', 'Action'])}</thead>
       <tbody>${recent.length ? recent.map((s) => html`<tr><td>${niceDate(s.date)}</td><td><b>${s.number}</b></td><td>${s.salesman || '-'}</td>
         <td class="num mono">${money(s.sales_value)}</td><td class="num mono">${money(s.cash_sales)}</td><td class="num mono">${money(s.closing_balance)}</td>
-        <td>${statusBadge(s.status)}</td><td><a class="btn link" href="/settlement/${s.id}">${raw(iconSvg('eye'))} View</a></td></tr>`) : emptyRow(8)}</tbody></table>`;
+        <td>${s.status === 'posted' ? badge('Posted', 'ok round') : s.status === 'void' ? badge('Void', 'bad round') : badge('Draft', 'warn round')}</td><td><a class="btn sm" href="/settlement/${s.id}">${raw(iconSvg('eye'))} View</a></td></tr>`) : html`<tr><td colspan="8"><div class="empty-state">${raw(iconSvg('truck'))}<b>No records found.</b><span>Van settlements in this range will appear here.</span></div></td></tr>`}</tbody></table>`;
 
     const stockTable = html`<table class="table"><thead>${tableHead(['Product', ['Stock', 'num'], 'Level'])}</thead>
       <tbody>${lowStock.length ? lowStock.map((p) => {
@@ -227,7 +250,7 @@ export function coreRoutes(app) {
         const low = qty < 100;
         const pct = Math.min(100, Math.round((qty / Math.max(500, maxQty)) * 100));
         return html`<tr><td>${p.name}<div class="small muted">${p.sku || ''}</div></td><td class="num mono">${amount(qty)}</td>
-          <td><div class="lvl"><div class="lvl-track"><i class="${low ? 'low' : 'ok'}" style="width:${Math.max(4, pct)}%"></i></div>${low ? badge('Low', 'warn') : badge('OK', 'ok')}</div></td></tr>`;
+          <td><div class="lvl"><div class="lvl-track"><i class="${low ? 'low' : 'ok'}" style="width:${Math.max(4, pct)}%"></i></div>${low ? badge('Low', 'warn round') : badge('OK', 'ok round')}</div></td></tr>`;
       }) : emptyRow(3)}</tbody></table>`;
 
     const topTable = html`<table class="table"><tbody>${topCustomers.map((cu) => html`<tr><td><a href="/customers/${cu.id}">${cu.name}</a></td>
@@ -252,58 +275,89 @@ export function coreRoutes(app) {
     const monthlyTable = html`<table class="table"><thead>${tableHead(['Month', ['Sales', 'num'], ['Cost', 'num'], ['Profit', 'num']])}</thead>
       <tbody>${monthlyRows.length ? monthlyRows.map((r) => html`<tr><td><b>${r.m}</b></td><td class="num mono">${money(r.sales)}</td><td class="num mono">${money(r.cost)}</td><td class="num mono" style="color:${r.profit >= 0 ? 'var(--green)' : 'var(--red)'}">${money(r.profit)}</td></tr>`) : emptyRow(4, 'No data.')}</tbody></table>`;
 
-    const actions = `<a class="btn primary" href="/settlement/new">${iconSvg('plus')} New settlement</a>`;
-    const dateFilter = html`<form class="datepick" method="get" action="/" style="margin-bottom:16px">
-      <input type="date" name="from" value="${from}" />
-      <span class="sep">to</span>
-      <input type="date" name="to" value="${to}" />
+    const actions = `<a class="btn primary" href="/settlement/new">${iconSvg('plus')} New Settlement</a>`;
+    const dateFilter = html`<form class="dp-bar no-print" method="get" action="/">
+      <div class="dp-field">${raw(iconSvg('calendar'))}<input type="date" name="from" value="${from}" aria-label="From date" /></div>
+      <span class="dp-sep">→</span>
+      <div class="dp-field">${raw(iconSvg('calendar'))}<input type="date" name="to" value="${to}" aria-label="To date" /></div>
       <button class="btn primary sm" type="submit">Apply</button>
-      <a class="btn sm" href="/?from=${today}&to=${today}">Today</a>
-      <a class="btn sm" href="/?from=${shiftDate(today, -6)}&to=${today}">7 days</a>
-      <a class="btn sm" href="/?from=${firstOfMonth}&to=${today}">Month</a>
+      <div class="dp-quick">
+        <a class="dp-chip ${from === today && to === today ? 'on' : ''}" href="/?from=${today}&to=${today}">Today</a>
+        <a class="dp-chip ${from === shiftDate(today, -6) && to === today ? 'on' : ''}" href="/?from=${shiftDate(today, -6)}&to=${today}">7 Days</a>
+        <a class="dp-chip ${from === firstOfMonth && to === today ? 'on' : ''}" href="/?from=${firstOfMonth}&to=${today}">Month</a>
+      </div>
     </form>`;
 
+    // Panel heading helper
+    const pHead = (ic, title, sub, extra = '') => html`<div class="panel-heading dir-head"><div class="ph-main"><div class="panel-icon">${raw(iconSvg(ic))}</div><div><h2>${title}</h2>${sub ? html`<p>${sub}</p>` : ''}</div></div>${extra ? raw(extra) : ''}</div>`;
+
     return c.html(layout({
-      user, active: '/', title: 'Distribution overview',
-      subtitle: `Sales from ${niceDate(from)} to ${niceDate(to)}`,
+      user, active: '/', title: 'Distribution Overview',
+      subtitle: 'Sales, stock and performance at a glance',
+      hero: true, heroIcon: 'reports',
       ok: c.req.query('ok'), err: c.req.query('err'),
       actions,
       children: html`
         ${dateFilter}
-        <div class="grid g4">
-          ${stat("Sales in period", money(num(counter?.v) + num(spot?.v)), `Counter ${money(counter?.v)} · Spot ${money(spot?.v)}`, 'red')}
-          ${stat('Cash in hand', money(cash?.v), 'Cash account balance', 'green')}
-          ${stat('Market outstanding', money(ar?.v), 'Customer receivables', 'red')}
-          ${stat('Van stock value', money(stockVal?.v), 'Loaded with salesmen', '')}
+        <div class="grid g4" style="margin-bottom:19px">
+          ${stat('Sales in Period', money(num(counter?.v) + num(spot?.v)), `Counter ${money(counter?.v)} · Spot ${money(spot?.v)}`, 'red')}
+          ${stat('Cash in Hand', money(cash?.v), 'Cash account balance', 'green')}
+          ${stat('Market Outstanding', money(ar?.v), 'Customer receivables', 'red')}
+          ${stat('Van Stock Value', money(stockVal?.v), 'Loaded with salesmen', '')}
         </div>
-        <div class="grid g23" style="margin-top:16px">
-          ${card('Sales overview', html`<div class="chart">
-            <div class="chart-scale">${scaleLabels.map((l) => html`<span>${l}</span>`)}</div>
-            <div class="chart-main">
-              <div class="chart-grid">${[0, 1, 2, 3, 4].map(() => html`<i></i>`)}</div>
-              <div class="chart-bars">${bars}</div>
+        <div class="grid g23">
+          <section class="panel">
+            ${pHead('reports', 'Sales Overview', `Counter and spot sales combined · ${days.length} day(s)`)}
+            <div class="chart">
+              <div class="chart-scale">${scaleLabels.map((l) => html`<span>${l}</span>`)}</div>
+              <div class="chart-main">
+                <div class="chart-grid">${[0, 1, 2, 3, 4].map(() => html`<i></i>`)}</div>
+                <div class="chart-bars">${bars}</div>
+              </div>
             </div>
-          </div>`, { hint: `Counter and spot sales combined · ${days.length} day(s)` })}
-          ${card('Van operations', html`<div class="vanops">
-            <div class="donut" style="background:conic-gradient(#16a34a 0 ${issuedPct}%, #e5e7eb ${issuedPct}% 100%)"><div class="donut-in"><b>${vanCount}</b><span>Vans</span></div></div>
-            <div class="vlegend">
-              <div class="vrow"><span class="dot green"></span>Issued <b>${issuedCount}</b></div>
-              <div class="vrow"><span class="dot gray"></span>Not issued <b>${notIssued}</b></div>
-              <div class="vrow"><span class="dot red"></span>Pending settlements <b>${pending}</b></div>
+          </section>
+          <section class="panel">
+            ${pHead('truck', 'Van Operations', 'Today\'s van load and settlement status', `<a class="btn outline-red" href="/issuance">${iconSvg('issuance')} Morning Issuance ${iconSvg('arrowRight')}</a>`)}
+            <div class="vanops">
+              <div class="donut" style="background:conic-gradient(#16a34a 0 ${issuedPct}%, #e5e7eb ${issuedPct}% 100%)"><div class="donut-in"><b>${vanCount}</b><span>Vans</span></div></div>
+              <div class="vlegend">
+                <div class="vrow"><span class="dot green"></span>Issued <b>${issuedCount}</b></div>
+                <div class="vrow"><span class="dot gray"></span>Not issued <b>${notIssued}</b></div>
+                <div class="vrow"><span class="dot red"></span>Pending settlements <b>${pending}</b></div>
+              </div>
             </div>
-          </div>
-          <div class="vnote"><span><span class="sq green"></span>Issued (${issuedCount})</span><span><span class="sq gray"></span>Not issued (${notIssued})</span></div>`,
-            { actions: `<a class="btn outline-red" href="/issuance">${iconSvg('arrowRight')} Morning issuance</a>` })}
+            <div class="vnote"><span><span class="sq green"></span>Issued (${issuedCount})</span><span><span class="sq gray"></span>Not issued (${notIssued})</span></div>
+          </section>
         </div>
-        <div class="grid g23" style="margin-top:16px">
+        <div class="grid g23" style="margin-top:19px">
           <div class="stack">
-            ${card('Recent van settlements', recentTable, { tight: true, hint: `${recent.length} in range` })}
-            ${card('Operational workflow', html`<div class="wf">${wf}</div>`)}
-            ${card('Monthly profit (last 12 months)', monthlyTable, { tight: true, hint: 'Sales minus cost' })}
+            <section class="panel purchase-panel">
+              ${pHead('recovery', 'Overdue Bills', overdue.count ? `Due date passed, not received · ${overdue.count} bill(s) · ${money(overdue.total)} pending` : 'Due date passed, not received · No bill is past its due date')}
+              <div class="table-wrap">${overdueTable}</div>
+            </section>
+            <section class="panel purchase-panel">
+              ${pHead('truck', 'Recent Van Settlements', `${recent.length} in range`)}
+              <div class="table-wrap">${recentTable}</div>
+            </section>
+            <section class="panel">
+              ${pHead('issuance', 'Operational Workflow', 'Daily flow from van load to reports')}
+              <div class="wf">${wf}</div>
+            </section>
+            <section class="panel purchase-panel">
+              ${pHead('reports', 'Monthly Profit', 'Sales minus cost · last 12 months')}
+              <div class="table-wrap">${monthlyTable}</div>
+            </section>
           </div>
           <div class="stack">
-            ${card('Warehouse stock', stockTable, { tight: true })}
-            ${card('Top outstanding parties', topTable, { tight: true })}
+            <section class="panel purchase-panel">
+              ${pHead('box', 'Warehouse Stock', 'Lowest stock items first')}
+              <div class="table-wrap">${stockTable}</div>
+              <div class="catfoot" style="display:flex;justify-content:flex-end"><a class="primary recv-btn" href="/inventory">View Full Stock ${raw(iconSvg('arrowRight'))}</a></div>
+            </section>
+            <section class="panel purchase-panel">
+              ${pHead('coins', 'Top Outstanding Parties', 'Highest customer balances')}
+              <div class="table-wrap">${topTable}</div>
+            </section>
           </div>
         </div>`,
     }));
@@ -368,7 +422,7 @@ export function coreRoutes(app) {
       return { m, sales, cost, profit: sales - cost };
     });
 
-    return c.json({ from, to, counter, spot, cash, ar, stockVal, drafts: num(drafts?.n), unissued: num(unissued?.n), totalVans: num(totalVans?.n), dayTotals, toVans, recent, lowStock, topCustomers, monthlyRows });
+    return c.json({ from, to, counter, spot, cash, ar, stockVal, drafts: num(drafts?.n), unissued: num(unissued?.n), totalVans: num(totalVans?.n), dayTotals, toVans, recent, lowStock, topCustomers, monthlyRows, overdue: await overdueBills(c.env) });
   });
 
   // ---------- API: search ----------

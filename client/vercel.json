@@ -1,0 +1,5 @@
+{
+  "routes": [
+    { "src": "/(.*)", "dest": "https://bilal-trader-erp.khanukasha830.workers.dev/$1" }
+  ]
+}

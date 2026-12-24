@@ -14,7 +14,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = async (username, password) => {
-    const r = await fetch('/login', {
+    const r = await fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ username, password }),
@@ -28,7 +28,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
-    await fetch('/logout', { method: 'POST', credentials: 'include' });
+    await fetch('/api/logout', { method: 'POST', credentials: 'include' });
     setUser(null);
   };
 

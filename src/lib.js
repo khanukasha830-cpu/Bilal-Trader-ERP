@@ -1,4 +1,4 @@
-import { one, q, r2 } from './db.js';
+import { one, q, r2, todayPK, shiftDate } from './db.js';
 
 export const num = (v, d = 0) => {
   const n = Number(v);
@@ -104,4 +104,57 @@ export async function customerAging(env, customerId) {
     customerId
   );
   return ageBuckets(lines);
+}
+
+// Unpaid customer bills (debit lines in receivable ledger) whose due date has passed, FIFO.
+// A bill gets 7 days to pay (bill date counts as day 1): bill on 21 is due on 27.
+// It shows as overdue only after the due date passes (28 onwards).
+export async function overdueBills(env, termDays = 7) {
+  const today = todayPK();
+  const rows = await q(
+    env,
+    `SELECT jl.id, jl.date, jl.debit, jl.credit, jl.party_id,
+        cu.name, cu.code, j.ref_type, j.ref_id, j.narration, s.invoice_no
+     FROM journal_lines jl JOIN journal j ON j.id = jl.journal_id
+     LEFT JOIN customers cu ON cu.id = jl.party_id
+     LEFT JOIN sales s ON j.ref_type = 'sale' AND s.id = j.ref_id
+     WHERE jl.account_code = '1100' AND jl.party_type = 'customer' AND jl.party_id IS NOT NULL
+     ORDER BY jl.date, jl.id`
+  );
+  const byCustomer = new Map();
+  for (const l of rows) {
+    if (!byCustomer.has(l.party_id)) byCustomer.set(l.party_id, []);
+    byCustomer.get(l.party_id).push(l);
+  }
+  const bills = [];
+  const todayTime = new Date(today + 'T00:00:00Z').getTime();
+  for (const lines of byCustomer.values()) {
+    const debits = [];
+    let creditPool = 0;
+    for (const l of lines) {
+      if (num(l.debit) > 0.009) debits.push({ ...l, remaining: num(l.debit) });
+      if (num(l.credit) > 0.009) creditPool += num(l.credit);
+    }
+    for (const d of debits) {
+      if (creditPool <= 0) break;
+      const use = Math.min(d.remaining, creditPool);
+      d.remaining = r2(d.remaining - use);
+      creditPool = r2(creditPool - use);
+    }
+    for (const d of debits) {
+      if (d.remaining <= 0.009) continue;
+      const age = Math.floor((todayTime - new Date(d.date + 'T00:00:00Z').getTime()) / 86400000);
+      const dueDate = shiftDate(d.date, termDays - 1);
+      if (today <= dueDate) continue;
+      let label = d.invoice_no || d.narration || `Bill #${d.ref_id || d.id}`;
+      if (!d.invoice_no && d.ref_type === 'settlement' && d.ref_id) label = `STL-${String(d.ref_id).padStart(4, '0')}`;
+      bills.push({
+        date: d.date, dueDate, days: age, daysLate: age - (termDays - 1), customerId: d.party_id,
+        name: d.name || 'Unknown customer', code: d.code || '', label, amount: r2(d.remaining),
+      });
+    }
+  }
+  bills.sort((a, b) => b.daysLate - a.daysLate || b.amount - a.amount);
+  const total = r2(bills.reduce((t, b) => t + b.amount, 0));
+  return { today, termDays, count: bills.length, total, rows: bills };
 }

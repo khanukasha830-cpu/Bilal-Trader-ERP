@@ -44,6 +44,29 @@ export default function Dashboard() {
         <Stat title="Van stock value" value={'Rs ' + Number(data.stockVal.v).toLocaleString()} sub="Loaded with salesmen" />
       </div>
 
+      <div style={{ marginBottom: 16 }}>
+        <Card title="Overdue bills (due date passed, not received)" sub={data.overdue && data.overdue.count ? data.overdue.count + ' bill(s) · Rs ' + Number(data.overdue.total).toLocaleString() + ' pending · due after 7 days' : 'No bill is past its due date'}>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+              <thead><tr style={{ background: '#f3dadd' }}><th style={{ padding: 6, textAlign: 'left' }}>Bill date</th><th style={{ padding: 6, textAlign: 'left' }}>Due date</th><th style={{ padding: 6, textAlign: 'left' }}>Status</th><th style={{ padding: 6, textAlign: 'left' }}>Customer</th><th style={{ padding: 6, textAlign: 'left' }}>Bill</th><th style={{ padding: 6, textAlign: 'right' }}>Outstanding</th></tr></thead>
+              <tbody>
+                {(data.overdue?.rows || []).map((b, i) => (
+                  <tr key={i} style={{ borderTop: '1px solid #efdee1' }}>
+                    <td style={{ padding: 6 }}>{b.date}</td>
+                    <td style={{ padding: 6 }}>{b.dueDate}</td>
+                    <td style={{ padding: 6 }}><span style={{ background: '#fdecee', color: '#9d1824', borderRadius: 999, padding: '2px 8px', fontSize: 11, fontWeight: 700 }}>Not received · {b.daysLate} day(s) late</span></td>
+                    <td style={{ padding: 6 }}>{b.name}</td>
+                    <td style={{ padding: 6 }}>{b.label}</td>
+                    <td style={{ padding: 6, textAlign: 'right', color: '#a52c43', fontWeight: 600 }}>{Number(b.amount).toLocaleString()}</td>
+                  </tr>
+                ))}
+                {(!data.overdue || data.overdue.rows.length === 0) && <tr><td colSpan="6" style={{ padding: 12, textAlign: 'center', color: '#786a73' }}>No bill is past its due date.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12 }}>
         <Card title="Sales overview" sub="Counter and spot sales combined">
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 160, padding: '8px 0' }}>

@@ -89,9 +89,9 @@ export function masterRoutes(app) {
     if (cat) qs.set('cat', cat);
     if (status) qs.set('status', status);
 
-    const catalog = html`<section class="card">
-      <div class="cathead">
-        <h3>Product Catalog</h3>
+    const catalog = html`<section class="panel">
+      <div class="panel-heading dir-head">
+        <div class="ph-main"><div class="panel-icon">${raw(iconSvg('products'))}</div><div><h2>Product Catalog</h2><p>All products with rates and stock</p></div></div>
         <form method="get" action="/products" class="catbar no-print" role="search">
           <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${search}" placeholder="Search products or SKU" aria-label="Search products or SKU" /></label>
           <select class="input" name="cat" onchange="this.form.submit()" aria-label="Category">
@@ -103,16 +103,13 @@ export function masterRoutes(app) {
             <option value="active" ${status === 'active' ? raw('selected') : ''}>Active</option>
             <option value="inactive" ${status === 'inactive' ? raw('selected') : ''}>Inactive</option>
           </select>
-          <button class="btn sm" type="submit">Search</button>
+          <button class="btn sm" type="submit">${raw(iconSvg('search'))} Search</button>
           ${(search || cat || status) ? html`<a class="btn sm" href="/products">Clear</a>` : ''}
         </form>
-        <span class="catcount">${products.length} product${products.length === 1 ? '' : 's'}</span>
       </div>
-      <div class="body tight">
-        <table class="table"><thead>${tableHead(['Product / SKU', 'Pack Size', ['Purchase Rate', 'num'], ['Selling Rate', 'num'], ['Pet Rate', 'num'], ['Warehouse', 'num'], ['Van Stock', 'num'], 'Status', 'Actions'])}</thead>
-          <tbody>${rows.length ? rows : emptyRow(9, 'No products match your filter.')}</tbody></table>
-      </div>
-      <div class="catfoot">${products.length ? `Showing 1–${products.length} of ${products.length}${(search || cat || status) ? ` (filtered from ${all.length})` : ''}` : `Showing 0 of ${all.length}`}</div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Product / SKU', 'Pack Size', ['Purchase Rate', 'num'], ['Selling Rate', 'num'], ['Pet Rate', 'num'], ['Warehouse', 'num'], ['Van Stock', 'num'], 'Status', 'Actions'])}</thead>
+        <tbody>${rows.length ? rows : html`<tr><td colspan="9"><div class="empty-state">${raw(iconSvg('products'))}<b>No records found.</b><span>No products match your filter.</span></div></td></tr>`}</tbody></table></div>
+      <div class="catfoot">${products.length ? `Showing 1–${products.length} of ${products.length}${(search || cat || status) ? ` (filtered from ${all.length})` : ''} products` : `Showing 0 of ${all.length}`}</div>
     </section>`;
 
     return c.html(layout({
@@ -297,7 +294,7 @@ export function masterRoutes(app) {
     const suppliers = await q(c.env, 'SELECT * FROM suppliers ORDER BY name');
     const warehouses = await q(c.env, 'SELECT * FROM warehouses ORDER BY id');
 
-    const tabLink = (key, label) => html`<a href="/inventory?tab=${key}" class="${tab === key ? 'on' : ''}">${label}</a>`;
+    const tabLink = (key, label, ic) => html`<a href="/inventory?tab=${key}" class="${tab === key ? 'on' : ''}">${raw(iconSvg(ic))}<span>${label}</span></a>`;
 
     const stockStatus = (wh) => {
       const w = num(wh);
@@ -314,9 +311,9 @@ export function masterRoutes(app) {
       if (invStatus === 'out' && label !== 'Out of stock') return false;
       return true;
     });
-    const stockTable = html`<section class="card">
-      <div class="cathead">
-        <h3>Stock position</h3>
+    const stockTable = html`<section class="panel">
+      <div class="panel-heading dir-head">
+        <div class="ph-main"><div class="panel-icon">${raw(iconSvg('reports'))}</div><div><h2>Stock Position</h2><p>Current stock details across all products</p></div></div>
         <form method="get" action="/inventory" class="catbar no-print" role="search">
           <input type="hidden" name="tab" value="stock" />
           <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${invQ}" placeholder="Search product, SKU..." aria-label="Search product, SKU" /></label>
@@ -326,109 +323,137 @@ export function masterRoutes(app) {
             <option value="low" ${invStatus === 'low' ? raw('selected') : ''}>Low stock</option>
             <option value="out" ${invStatus === 'out' ? raw('selected') : ''}>Out of stock</option>
           </select>
-          <button class="btn sm" type="submit">Search</button>
+          <button class="btn sm" type="submit">${raw(iconSvg('search'))} Search</button>
           ${(invQ || invStatus) ? html`<a class="btn sm" href="/inventory?tab=stock">Clear</a>` : ''}
         </form>
       </div>
-      <div class="body tight">
-        <table class="table"><thead>${tableHead(['SKU', 'Product', ['Warehouse Qty', 'num'], ['Van Qty', 'num'], ['Cost Rate', 'num'], ['Stock Value', 'num'], 'Stock Status'])}</thead>
-          <tbody>${filteredStock.map((s) => {
-            const [label, tone] = stockStatus(s.wh_qty);
-            return html`<tr>
-              <td class="mono">${s.sku}</td><td>${s.name}</td>
-              <td class="num mono">${amount(s.wh_qty)}</td><td class="num mono">${amount(s.van_qty)}</td>
-              <td class="num mono">${amount(s.purchase_rate)}</td>
-              <td class="num mono">${amount((num(s.wh_qty) + num(s.van_qty)) * num(s.purchase_rate))}</td>
-              <td>${badge(label, tone + ' round')}</td></tr>`;
-          })}</tbody></table>
-      </div>
-      <div class="catfoot">${filteredStock.length ? `Showing 1–${filteredStock.length} of ${filteredStock.length}${(invQ || invStatus) ? ` (filtered from ${stockRows.length})` : ''}` : `No stock rows match. ${stockRows.length} total.`}</div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['SKU', 'Product', ['Warehouse Qty', 'num'], ['Van Qty', 'num'], ['Cost Rate', 'num'], ['Stock Value', 'num'], 'Stock Status'])}</thead>
+        <tbody>${filteredStock.length ? filteredStock.map((s) => {
+          const [label, tone] = stockStatus(s.wh_qty);
+          return html`<tr>
+            <td class="mono">${s.sku}</td><td>${s.name}</td>
+            <td class="num mono">${amount(s.wh_qty)}</td><td class="num mono">${amount(s.van_qty)}</td>
+            <td class="num mono">${amount(s.purchase_rate)}</td>
+            <td class="num mono">${amount((num(s.wh_qty) + num(s.van_qty)) * num(s.purchase_rate))}</td>
+            <td>${badge(label, tone + ' round')}</td></tr>`;
+        }) : html`<tr><td colspan="7"><div class="empty-state">${raw(iconSvg('box'))}<b>No records found.</b><span>No stock rows match your search.</span></div></td></tr>`}</tbody></table></div>
+      <div class="catfoot">${filteredStock.length ? `Showing 1–${filteredStock.length} of ${filteredStock.length}${(invQ || invStatus) ? ` (filtered from ${stockRows.length})` : ''} entries` : `No stock rows match. ${stockRows.length} total.`}</div>
     </section>`;
 
-    const purchaseForm = html`<form method="post" action="/inventory/purchase">
-      <div class="formgrid">
-        ${field('Date', 'date', { type: 'date', value: today, required: true })}
-        ${selectField('Supplier', 'supplier_id', suppliers.map((s) => [s.id, s.name]), { blank: 'Select supplier', required: true })}
-        ${field('Invoice No', 'invoice_no', { placeholder: 'SUP-1234' })}
-        ${field('Paid Amount', 'paid', { type: 'number', step: '0.01', value: 0 })}
-        ${selectField('Warehouse', 'warehouse_id', whOptions, { selected: 1, required: true })}
+    const pfField = (label, inner, req = false) => html`<div class="pf-field"><label>${label}${req ? raw('<i>*</i>') : ''}</label>${inner}</div>`;
+    const pfProduct = (i) => html`<select class="control" name="items[${i}][product_id]"><option value="">Select product</option>${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select>`;
+    const pfMoney = (i, val) => html`<div class="unit-wrap"><input class="control" type="number" step="0.01" min="0" name="items[${i}][rate]" value="${val}" /><span class="unit">PKR</span></div>`;
+    const purchaseForm = html`<form method="post" action="/inventory/purchase" class="purchase-form">
+      <div class="pf-row r1">
+        ${pfField('Date', html`<input class="control" type="date" name="date" value="${today}" required />`, true)}
+        ${pfField('Supplier', html`<select class="control" name="supplier_id" required><option value="">Select supplier</option>${suppliers.map((s) => html`<option value="${s.id}">${s.name}</option>`)}</select>`, true)}
+        ${pfField('Invoice No', html`<input class="control" type="text" name="invoice_no" placeholder="SUP-1234" autocomplete="off" />`)}
+        ${pfField('Paid Amount', html`<div class="unit-wrap"><input class="control" type="number" step="0.01" min="0" name="paid" value="0" /><span class="unit">PKR</span></div>`)}
       </div>
-      <table class="table items" style="margin-top:14px"><thead>${tableHead(['Product', ['Qty', 'num'], ['Rate', 'num'], ['Amount', 'num'], ''])}</thead>
-        <tbody id="purchaseBody">
-          <tr><td><select name="items[0][product_id]">${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select></td>
-          <td><input type="number" step="0.01" min="0" name="items[0][qty]" value="0" /></td>
-          <td><input type="number" step="0.01" min="0" name="items[0][rate]" value="0" /></td>
-          <td class="num mono">0</td><td><button type="button" class="btn sm" onclick="removeRow(this)">×</button></td></tr>
-        </tbody></table>
-      <div class="rowline" style="margin-top:8px"><button type="button" class="btn sm" onclick="addRow('purchaseRow','purchaseBody')">+ Add Line</button></div>
-      <template id="purchaseRow"><tr>
-        <td><select name="items[__i__][product_id]">${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select></td>
-        <td><input type="number" step="0.01" min="0" name="items[__i__][qty]" value="0" /></td>
-        <td><input type="number" step="0.01" min="0" name="items[__i__][rate]" value="0" /></td>
-        <td class="num mono">0</td><td><button type="button" class="btn sm" onclick="removeRow(this)">×</button></td></tr></template>
-      <div class="formfoot"><button class="btn primary" type="submit">Receive Stock</button></div>
+      <div class="pf-row r2">
+        ${pfField('Warehouse', html`<select class="control" name="warehouse_id" required>${whOptions.map(([v, l]) => html`<option value="${v}" ${String(v) === '1' ? raw('selected') : ''}>${l}</option>`)}</select>`)}
+        ${pfField('Product', pfProduct(0), true)}
+        ${pfField('Qty', html`<input class="control" type="number" step="0.01" min="0" name="items[0][qty]" value="0" />`, true)}
+        ${pfField('Rate', pfMoney(0, '0.00'))}
+      </div>
+      <div id="pfExtra"></div>
+      <div class="form-footer">
+        <button type="button" class="soft-btn" onclick="addPurchaseLine()">${raw(iconSvg('plus'))} Add Line</button>
+        <button type="submit" class="primary recv-btn">${raw(iconSvg('receipt'))} Receive Stock ${raw(iconSvg('arrowRight'))}</button>
+      </div>
+      <template id="pfLineTpl"><div class="pf-row extra">
+        <div></div>
+        <div class="pf-field">${pfProduct('__i__')}</div>
+        <div class="pf-field"><input class="control" type="number" step="0.01" min="0" name="items[__i__][qty]" value="0" /></div>
+        <div class="pf-field">${pfMoney('__i__', '0.00')}</div>
+        <button type="button" class="line-remove" title="Remove line" aria-label="Remove line" onclick="this.closest('.pf-row').remove()">×</button>
+      </div></template>
     </form>`;
 
     const adjustForm = html`<form method="post" action="/inventory/adjust">
-      <div class="formgrid">
-        ${field('Date', 'date', { type: 'date', value: today, required: true })}
-        ${selectField('Product', 'product_id', productOptions, { required: true })}
-        ${selectField('Type', 'type', [['return', 'Stock Return (increase)'], ['damage', 'Damaged Stock (decrease)'], ['adjustment', 'Adjustment (+/-)']], { required: true })}
-        ${selectField('Location', 'loc_type', [['warehouse', 'Warehouse'], ['van', 'Van']], { required: true })}
-        ${selectField('Warehouse', 'warehouse_id', whOptions, { selected: 1 })}
-        ${selectField('Van', 'van_id', vanOptions, { blank: '-' })}
-        ${field('Quantity', 'qty', { type: 'number', step: '0.01', required: true, hint: 'Use negative for adjustment decrease' })}
-        ${field('Notes', 'notes', { placeholder: 'Leakage, breakage, return...' })}
+      <div class="pf-row r1">
+        ${pfField('Date', html`<input class="control" type="date" name="date" value="${today}" required />`, true)}
+        ${pfField('Product', html`<select class="control" name="product_id" required><option value="">Select product</option>${productOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select>`, true)}
+        ${pfField('Type', html`<select class="control" name="type" required><option value="return">Stock Return (increase)</option><option value="damage">Damaged Stock (decrease)</option><option value="adjustment">Adjustment (+/-)</option></select>`, true)}
+        ${pfField('Quantity', html`<input class="control" type="number" step="0.01" name="qty" placeholder="0" required />`, true)}
       </div>
-      <div class="formfoot"><button class="btn primary" type="submit">Post Adjustment</button></div>
+      <div class="pf-row r2">
+        ${pfField('Location', html`<select class="control" name="loc_type" required><option value="warehouse">Warehouse</option><option value="van">Van</option></select>`, true)}
+        ${pfField('Warehouse', html`<select class="control" name="warehouse_id">${whOptions.map(([v, l]) => html`<option value="${v}" ${String(v) === '1' ? raw('selected') : ''}>${l}</option>`)}</select>`)}
+        ${pfField('Van', html`<select class="control" name="van_id"><option value="">-</option>${vanOptions.map(([v, l]) => html`<option value="${v}">${l}</option>`)}</select>`)}
+        ${pfField('Notes', html`<input class="control" type="text" name="notes" placeholder="Leakage, breakage, return..." autocomplete="off" />`)}
+      </div>
+      <div class="form-footer">
+        <span class="small muted">Use negative quantity for adjustment decrease.</span>
+        <button type="submit" class="primary recv-btn">${raw(iconSvg('recovery'))} Post Adjustment</button>
+      </div>
     </form>`;
 
-    const movesTable = html`<table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Rate', 'num'], 'Location', 'Reference'])}</thead>
-      <tbody>${moves.length ? moves.map((m) => html`<tr>
-        <td>${niceDate(m.date)}</td><td>${m.name}<div class="small muted">${m.sku}</div></td>
-        <td>${badge(m.type, m.qty > 0 ? 'ok' : 'warn')}</td>
-        <td class="num mono">${amount(m.qty)}</td><td class="num mono">${amount(m.rate)}</td>
-        <td>${m.loc_type === 'van' ? 'Van #' + m.loc_id : 'Warehouse'}</td>
-        <td class="small muted">${m.ref_type || ''}${m.ref_id ? ' #' + m.ref_id : ''}</td></tr>`) : emptyRow(7, 'No stock movements yet.')}</tbody></table>`;
+    const movesTable = html`<section class="panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('issuance'))}</div><div><h2>Stock Movement Ledger</h2><p>All stock in and out records</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Rate', 'num'], 'Location', 'Reference'])}</thead>
+        <tbody>${moves.length ? moves.map((m) => html`<tr>
+          <td>${niceDate(m.date)}</td><td>${m.name}<div class="small muted">${m.sku}</div></td>
+          <td>${badge(m.type, (m.qty > 0 ? 'ok' : 'warn') + ' round')}</td>
+          <td class="num mono">${amount(m.qty)}</td><td class="num mono">${amount(m.rate)}</td>
+          <td>${m.loc_type === 'van' ? 'Van #' + m.loc_id : 'Warehouse'}</td>
+          <td class="small muted">${m.ref_type || ''}${m.ref_id ? ' #' + m.ref_id : ''}</td></tr>`) : html`<tr><td colspan="7"><div class="empty-state">${raw(iconSvg('issuance'))}<b>No records found.</b><span>Stock movements will appear here after purchases, issuance or sales.</span></div></td></tr>`}</tbody></table></div>
+      <div class="catfoot">${moves.length ? `Showing 1–${moves.length} of ${moves.length} movements` : 'No stock movements yet.'}</div>
+    </section>`;
 
-    const purchaseTable = html`<table class="table"><thead>${tableHead(['Date', 'Supplier', 'Invoice', ['Lines', 'num'], ['Total', 'num'], ['Paid', 'num']])}</thead>
+    const purchaseTable = html`<div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Supplier', 'Invoice', ['Lines', 'num'], ['Total', 'num'], ['Paid', 'num']])}</thead>
       <tbody>${purchases.length ? purchases.map((p) => html`<tr><td>${niceDate(p.date)}</td><td>${p.supplier || '-'}</td><td class="mono">${p.invoice_no || '-'}</td>
-        <td class="num">${p.lines}</td><td class="num mono">${money(p.total)}</td><td class="num mono">${money(p.paid)}</td></tr>`) : emptyRow(6)}</tbody></table>`;
+        <td class="num">${p.lines}</td><td class="num mono">${money(p.total)}</td><td class="num mono">${money(p.paid)}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No records found.</b><span>Add a new purchase to see recent data here.</span></div></td></tr>`}</tbody></table></div>`;
 
-    const adjTable = html`<table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Value', 'num'], 'Notes'])}</thead>
+    const adjTable = html`<div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Product', 'Type', ['Qty', 'num'], ['Value', 'num'], 'Notes'])}</thead>
       <tbody>${adj.length ? adj.map((a) => html`<tr><td>${niceDate(a.date)}</td><td>${a.name}</td><td>${badge(a.type, a.type === 'damage' ? 'bad' : 'info')}</td>
-        <td class="num mono">${amount(a.qty)}</td><td class="num mono">${money(a.value)}</td><td class="small muted">${a.notes || '-'}</td></tr>`) : emptyRow(6)}</tbody></table>`;
+        <td class="num mono">${amount(a.qty)}</td><td class="num mono">${money(a.value)}</td><td class="small muted">${a.notes || '-'}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No records found.</b><span>Post a return or damage entry to see recent data here.</span></div></td></tr>`}</tbody></table></div>`;
 
     const whList = [];
     for (const w of warehouses) whList.push({ ...w, value: await stockValue(c.env, 'warehouse', w.id) });
-    const warehouseBox = html`<div class="grid g2">
-      <div>${whList.map((w) => html`<div class="rowline" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:7px 0">
-        <span><b>${w.name}</b><div class="small muted">${w.address || ''}</div></span>
-        <span class="pill">${money(w.value)}</span></div>`)}</div>
-      <form method="post" action="/inventory/warehouse">
-        <div class="formgrid">${field('New Warehouse', 'name', { required: true, placeholder: 'Depot 2' })}${field('Address', 'address', {})}</div>
-        <div class="formfoot"><button class="btn dark" type="submit">Add Warehouse</button></div>
-      </form>
-    </div>`;
+    const warehouseBox = html`<section class="panel"><div class="panel-heading"><div class="panel-icon">${raw(iconSvg('box'))}</div><div><h2>Warehouse Management</h2><p>Stock value and new warehouse setup</p></div></div>
+      <div class="grid g2">
+        <div>${whList.map((w) => html`<div class="rowline" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:7px 0">
+          <span><b>${w.name}</b><div class="small muted">${w.address || ''}</div></span>
+          <span class="pill">${money(w.value)}</span></div>`)}</div>
+        <form method="post" action="/inventory/warehouse">
+          <div class="pf-row r1" style="grid-template-columns:1fr 1fr">
+            ${pfField('New Warehouse', html`<input class="control" type="text" name="name" placeholder="Depot 2" required />`, true)}
+            ${pfField('Address', html`<input class="control" type="text" name="address" placeholder="Industrial Estate, Lahore" />`)}
+          </div>
+          <div class="form-footer" style="margin-top:2px"><span class="small muted">New depots appear in the warehouse list.</span><button class="primary" type="submit">${raw(iconSvg('plus'))} Add Warehouse</button></div>
+        </form>
+      </div>
+    </section>`;
+
+    const purchaseTab = html`<section class="panel"><div class="panel-heading"><div class="panel-icon">${raw(iconSvg('box'))}</div><div><h2>Purchase &amp; Stock Receiving</h2><p>Add new purchase details and update stock</p></div></div>${purchaseForm}</section>
+      <section class="panel recent purchase-panel"><div class="panel-heading"><div class="panel-icon">${raw(iconSvg('recovery'))}</div><div><h2>Recent Purchases</h2><p>Latest purchase records</p></div></div>${purchaseTable}</section>`;
+
+    const adjustTab = html`<div class="grid g2" style="margin-bottom:19px">
+        <section class="panel"><div class="panel-heading"><div class="panel-icon">${raw(iconSvg('recovery'))}</div><div><h2>Stock Return / Damage / Adjustment</h2><p>Post returns, damages and stock corrections</p></div></div>${adjustForm}</section>
+        ${warehouseBox}
+      </div>
+      <section class="panel purchase-panel"><div class="panel-heading"><div class="panel-icon">${raw(iconSvg('receipt'))}</div><div><h2>Recent Adjustments</h2><p>Latest stock return and damage entries</p></div></div>${adjTable}</section>`;
 
     const body = tab === 'moves' ? movesTable
-      : tab === 'purchase' ? html`${purchaseForm}<div style="height:16px"></div>${card('Recent Purchases', purchaseTable, { tight: true })}`
-      : tab === 'adjust' ? html`<div class="grid g2">${card('Stock Return / Damage / Adjustment', adjustForm)}<div>${card('Warehouse Management', warehouseBox)}</div></div><div style="height:16px"></div>${card('Recent Adjustments', adjTable, { tight: true })}`
+      : tab === 'purchase' ? purchaseTab
+      : tab === 'adjust' ? adjustTab
       : html`${stockTable}<div style="height:14px"></div><div class="small muted">Closing stock = opening + purchases + returns − issuance − sales − damages.</div>`;
 
     return c.html(layout({
       user, active: '/inventory', title: 'Inventory & Stock',
       subtitle: 'Opening & closing stock, receiving, returns, damages and warehouses',
-      actions: html`<a class="btn primary" href="/inventory?tab=purchase">+ Receive Stock</a>`.toString(),
+      hero: true, heroIcon: 'inventory',
+      actions: html`<a class="btn primary" href="/inventory?tab=purchase">${raw(iconSvg('plus'))} Receive Stock</a>`.toString(),
       ok: c.req.query('ok'), err: c.req.query('err'),
-      children: html`<div class="tabs">${tabLink('stock', 'Stock Position')}${tabLink('purchase', 'Purchase / Receive')}${tabLink('adjust', 'Returns & Damages')}${tabLink('moves', 'Stock Movements')}</div>
+      children: html`<div class="tabs">${tabLink('stock', 'Stock Position', 'reports')}${tabLink('purchase', 'Purchase / Receive', 'box')}${tabLink('adjust', 'Returns & Damages', 'recovery')}${tabLink('moves', 'Stock Movements', 'issuance')}</div>
         ${tab === 'stock' ? html`        <div class="grid g4" style="margin-bottom:16px">
-          ${stat('Warehouse Value', money(await stockValue(c.env, 'warehouse', 1)), '', 'blue')}
+          ${stat('Warehouse Value', money(await stockValue(c.env, 'warehouse', 1)), '', '')}
           ${stat('Van Stock Value', money(await stockValue(c.env, 'van', 1) + await stockValue(c.env, 'van', 2) + await stockValue(c.env, 'van', 3) + await stockValue(c.env, 'van', 4)), '', '')}
           ${stat('Damaged This Month', money((await one(c.env, `SELECT COALESCE(SUM(value),0) v FROM stock_adjustments WHERE type='damage' AND date >= ?`, today.slice(0, 7) + '-01'))?.v || 0), '', 'red')}
-          ${stat('Low Stock Alerts', String(stockRows.filter((s) => num(s.wh_qty) < 100).length), '', 'green')}
+          ${stat('Low Stock Alerts', String(stockRows.filter((s) => num(s.wh_qty) < 100).length), '', 'red')}
         </div>` : ''}
-        ${tab === 'stock' ? html`${body}` : card(tab === 'moves' ? 'Stock Movement Ledger' : tab === 'purchase' ? 'Purchase & Stock Receiving' : 'Stock Return & Adjustment', body, { tight: tab === 'moves' })}`,
+        ${html`${body}`}`,
     }));
   });
 
@@ -568,7 +593,7 @@ export function masterRoutes(app) {
       const over = limit > 0 && bal > limit;
       const status = over ? ['Over Limit', 'bad'] : cu.active ? ['Active', 'ok'] : ['Inactive', 'mute'];
       return html`<tr>
-        <td class="mono">${cu.code}</td>
+        <td><span class="codepill">${cu.code}</span></td>
         <td><a href="/customers/${cu.id}"><b>${cu.name}</b></a></td>
         <td class="small">${cu.phone || '-'}</td>
         <td>${cu.route_name || '-'}</td>
@@ -576,7 +601,7 @@ export function masterRoutes(app) {
         <td class="num mono">${limit ? money(limit) : 'No limit'}</td>
         <td class="num mono">${amount(cu.discount_pct)}%</td>
         <td>${badge(status[0], status[1] + ' round')}</td>
-        <td class="no-print"><a class="btn sm" href="/customers/${cu.id}">Ledger</a></td>
+        <td class="no-print"><a class="btn sm" href="/customers/${cu.id}">${raw(iconSvg('accounts'))} Ledger</a></td>
       </tr>`;
     });
 
@@ -587,21 +612,23 @@ export function masterRoutes(app) {
 
     return c.html(layout({
       user, active: '/customers', title: 'Customers & Area',
+      subtitle: 'Manage your customers, market and sales areas',
+      hero: true, heroIcon: 'customers',
       ok: c.req.query('ok'), err: c.req.query('err'),
-      actions: html`<a class="btn primary" href="/customers?new=1${qs.toString() ? '&' + qs.toString() : ''}">${raw(iconSvg('plus'))}Register customer</a>`.toString(),
+      actions: html`<a class="btn primary" href="/customers?new=1${qs.toString() ? '&' + qs.toString() : ''}">${raw(iconSvg('customers'))}Register Customer</a>`.toString(),
       children: html`
         ${showForm ? html`<div style="margin-bottom:16px">${card('Register Customer', form, { hint: 'Opening balance posts to the customer ledger' })}</div>` : ''}
         <div class="grid g4" style="margin-bottom:16px">
           ${stat('Customers', String(customers.length), '', '')}
           ${stat('Market Outstanding', money(totalOutstanding), '', 'red')}
-          ${stat('Over-limit Accounts', String(customers.filter((x) => num(x.credit_limit) > 0 && num(x.balance) > num(x.credit_limit)).length), '', 'blue')}
+          ${stat('Over-limit Accounts', String(customers.filter((x) => num(x.credit_limit) > 0 && num(x.balance) > num(x.credit_limit)).length), '', '')}
           ${stat('Today Counter Sales', money(customers.reduce((t, x) => t + num(x.today_sales), 0)), '', 'green')}
         </div>
-        <section class="card">
-          <div class="cathead">
-            <h3>Customer Directory</h3>
+        <section class="panel">
+          <div class="panel-heading dir-head">
+            <div class="ph-main"><div class="panel-icon">${raw(iconSvg('customers'))}</div><div><h2>Customer Directory</h2><p>View and manage all customers</p></div></div>
             <form method="get" action="/customers" class="catbar no-print" role="search">
-              <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${search}" placeholder="Search by name, code or phone" aria-label="Search by name, code or phone" /></label>
+              <label class="catsearch">${raw(iconSvg('search'))}<input class="input" name="q" value="${search}" placeholder="Search by name, code or phone..." aria-label="Search by name, code or phone" /></label>
               <select class="input" name="route" onchange="this.form.submit()" aria-label="Route">
                 <option value="">All Routes</option>
                 ${routes.map((r) => html`<option value="${r.id}" ${String(r.id) === routeFilter ? raw('selected') : ''}>${r.name}</option>`)}
@@ -612,16 +639,13 @@ export function masterRoutes(app) {
                 <option value="inactive" ${statusFilter === 'inactive' ? raw('selected') : ''}>Inactive</option>
                 <option value="over" ${statusFilter === 'over' ? raw('selected') : ''}>Over limit</option>
               </select>
-              <button class="btn sm" type="submit">Search</button>
+              <button class="btn sm" type="submit">${raw(iconSvg('search'))} Search</button>
               ${(search || routeFilter || statusFilter) ? html`<a class="btn sm" href="/customers">Clear</a>` : ''}
             </form>
-            <span class="catcount">${customers.length} customer${customers.length === 1 ? '' : 's'}</span>
           </div>
-          <div class="body tight">
-            <table class="table"><thead>${tableHead(['Code', 'Customer / Shop', 'Phone', 'Route', ['Outstanding (Rs)', 'num'], ['Credit Limit (Rs)', 'num'], 'Discount', 'Status', 'Ledger'])}</thead>
-              <tbody>${rows.length ? rows : emptyRow(9, 'No customers match your filter.')}</tbody></table>
-          </div>
-          <div class="catfoot">${customers.length ? `Showing 1–${customers.length} of ${customers.length}${(search || routeFilter || statusFilter) ? ` (filtered from ${allCustomers.length})` : ''}` : `No customers match. ${allCustomers.length} total.`}</div>
+          <div class="table-wrap"><table class="table"><thead>${tableHead(['Code', 'Customer / Shop', 'Phone', 'Route', ['Outstanding (Rs)', 'num'], ['Credit Limit (Rs)', 'num'], 'Discount', 'Status', 'Ledger'])}</thead>
+            <tbody>${rows.length ? rows : html`<tr><td colspan="9"><div class="empty-state">${raw(iconSvg('customers'))}<b>No records found.</b><span>No customers match your filter.</span></div></td></tr>`}</tbody></table></div>
+          <div class="catfoot">${customers.length ? `Showing 1–${customers.length} of ${customers.length}${(search || routeFilter || statusFilter) ? ` (filtered from ${allCustomers.length})` : ''} customers` : `No customers match. ${allCustomers.length} total.`}</div>
         </section>`,
     }));
   });
@@ -669,10 +693,76 @@ export function masterRoutes(app) {
     const settlements = await q(c.env, `SELECT s.*, v.number FROM settlement_credits sc JOIN settlements s ON s.id = sc.settlement_id
       LEFT JOIN vans v ON v.id=s.van_id WHERE sc.customer_id = ? ORDER BY s.date DESC LIMIT 10`, id);
 
+    const pfField = (label, inner, req = false) => html`<div class="pf-field"><label>${label}${req ? raw('<i>*</i>') : ''}</label>${inner}</div>`;
+
+    const ledgerPanel = html`<section class="panel purchase-panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('accounts'))}</div><div><h2>Party Ledger</h2><p>All debit and credit entries</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Particulars', 'Reference', ['Debit', 'num'], ['Credit', 'num'], ['Balance', 'num']])}</thead>
+        <tbody>${ledger.length ? ledger.map((l) => html`<tr><td>${niceDate(l.date)}</td><td>${l.narration || l.ref_type}</td>
+          <td class="small muted">${l.ref_type}${l.ref_type === 'settlement' ? ' #' + l.ref_type : ''}</td>
+          <td class="num mono">${l.debit ? amount(l.debit) : '-'}</td><td class="num mono">${l.credit ? amount(l.credit) : '-'}</td>
+          <td class="num mono">${amount(l.debit - l.credit)}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('accounts'))}<b>No records found.</b><span>Ledger entries will appear here after sales or receipts.</span></div></td></tr>`}</tbody></table></div>
+    </section>`;
+
+    const settlementPanel = html`<section class="panel purchase-panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('settlement'))}</div><div><h2>Credit Sales from Van Settlement</h2><p>Credit sales recovered through van slips</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Van', ['Credit Amount', 'num'], 'Settlement'])}</thead>
+        <tbody>${settlements.length ? settlements.map((s) => html`<tr><td>${niceDate(s.date)}</td><td>${s.number}</td>
+          <td class="num mono">${money(num(s.credit_sales))}</td><td><a class="btn sm" href="/settlement/${s.id}">${raw(iconSvg('eye'))} View Slip</a></td></tr>`) : html`<tr><td colspan="4"><div class="empty-state">${raw(iconSvg('settlement'))}<b>No records found.</b><span>Van credit sales will appear here after settlement.</span></div></td></tr>`}</tbody></table></div>
+    </section>`;
+
+    const receivePanel = html`<section class="panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('cash'))}</div><div><h2>Receive Payment</h2><p>Post a cash or bank receipt</p></div></div>
+      <form method="post" action="/customers/${id}/payment">
+        <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+          ${pfField('Date', html`<input class="control" type="date" name="date" value="${todayPK()}" required />`, true)}
+        </div>
+        <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+          ${pfField('Amount', html`<input class="control" type="number" step="0.01" min="0" name="amount" required placeholder="0" />`, true)}
+        </div>
+        <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:14px">
+          ${pfField('Mode', html`<select class="control" name="mode"><option value="cash">Cash</option><option value="bank">Bank</option></select>`)}
+        </div>
+        <div class="pf-row r1" style="grid-template-columns:1fr;margin-bottom:4px">
+          ${pfField('Reference', html`<input class="control" type="text" name="ref" placeholder="Receipt / cheque no" autocomplete="off" />`)}
+        </div>
+        <div class="form-footer">
+          <span class="small muted">Outstanding ${money(balance)}</span>
+          <button class="primary recv-btn" type="submit">${raw(iconSvg('receipt'))} Post Receipt</button>
+        </div>
+      </form>
+    </section>`;
+
+    const agingPanel = html`<section class="panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('reports'))}</div><div><h2>Outstanding Aging</h2><p>Balance by age of invoice</p></div></div>
+      <div class="pos-sum">
+        <div><span>0 – 30 days</span><b>${money(aging.current)}</b></div>
+        <div><span>31 – 60 days</span><b>${money(aging.d30)}</b></div>
+        <div><span>61 – 90 days</span><b>${money(aging.d60)}</b></div>
+        <div><span>91 – 180 days</span><b>${money(aging.d90)}</b></div>
+        <div><span>Above 180 days</span><b>${money(aging.old)}</b></div>
+        <div style="border-top:1px solid #f2e6e8;padding-top:8px;margin-top:3px"><span class="strong">Total</span><b>${money(balance)}</b></div>
+      </div>
+    </section>`;
+
+    const paymentPanel = html`<section class="panel purchase-panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('receipt'))}</div><div><h2>Payment History</h2><p>Recent receipts from this customer</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Date', ['Amount', 'num'], 'Mode', 'Ref'])}</thead>
+        <tbody>${payments.length ? payments.map((p) => html`<tr><td>${niceDate(p.date)}</td><td class="num mono">${money(p.amount)}</td><td>${p.mode}</td><td class="small muted">${p.ref || '-'}</td></tr>`) : html`<tr><td colspan="4"><div class="empty-state">${raw(iconSvg('receipt'))}<b>No records found.</b><span>Customer receipts will appear here.</span></div></td></tr>`}</tbody></table></div>
+    </section>`;
+
+    const salesPanel = html`<section class="panel purchase-panel">
+      <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('pos'))}</div><div><h2>Counter Sales History</h2><p>Counter invoices for this customer</p></div></div>
+      <div class="table-wrap"><table class="table"><thead>${tableHead(['Invoice', 'Date', ['Total', 'num'], ['Paid', 'num'], ['Credit', 'num'], 'Mode'])}</thead>
+        <tbody>${sales.length ? sales.map((s) => html`<tr><td class="mono">${s.invoice_no}</td><td>${niceDate(s.date)}</td>
+          <td class="num mono">${money(s.total)}</td><td class="num mono">${money(s.paid)}</td><td class="num mono">${money(s.credit)}</td><td>${s.payment_mode}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('pos'))}<b>No records found.</b><span>Counter sale invoices for this customer will appear here.</span></div></td></tr>`}</tbody></table></div>
+    </section>`;
+
     return c.html(layout({
       user, active: '/customers', title: cu.name, subtitle: `${cu.code} · ${cu.route_name || 'No route'} · ${cu.area_name || ''}`,
+      hero: true, heroIcon: 'customers',
       ok: c.req.query('ok'), err: c.req.query('err'),
-      actions: html`<a class="btn" href="/customers">← All Customers</a>`.toString(),
+      actions: html`<a class="btn primary" href="/customers">← All Customers</a>`.toString(),
       children: html`
         <div class="grid g4" style="margin-bottom:16px">
           ${stat('Outstanding Balance', money(balance), 'Current receivable', balance > 0 ? 'red' : 'green')}
@@ -682,36 +772,16 @@ export function masterRoutes(app) {
         </div>
         <div class="grid g23">
           <div class="grid">
-            ${card('Party Ledger', html`<table class="table"><thead>${tableHead(['Date', 'Particulars', 'Reference', ['Debit', 'num'], ['Credit', 'num'], ['Balance', 'num']])}</thead>
-              <tbody>${ledger.length ? ledger.map((l) => html`<tr><td>${niceDate(l.date)}</td><td>${l.narration || l.ref_type}</td>
-                <td class="small muted">${l.ref_type}${l.ref_type === 'settlement' ? ' #' + l.ref_type : ''}</td>
-                <td class="num mono">${l.debit ? amount(l.debit) : '-'}</td><td class="num mono">${l.credit ? amount(l.credit) : '-'}</td>
-                <td class="num mono">${amount(l.debit - l.credit)}</td></tr>`) : emptyRow(6, 'No ledger entries.')}</tbody></table>`, { tight: true })}
-            ${card('Credit Sales from Van Settlement', html`<table class="table"><thead>${tableHead(['Date', 'Van', ['Credit Amount', 'num'], 'Settlement'])}</thead>
-              <tbody>${settlements.length ? settlements.map((s) => html`<tr><td>${niceDate(s.date)}</td><td>${s.number}</td>
-                <td class="num mono">${money(num(s.credit_sales))}</td><td><a class="btn sm" href="/settlement/${s.id}">View Slip</a></td></tr>`) : emptyRow(4)}</tbody></table>`, { tight: true })}
+            ${ledgerPanel}
+            ${settlementPanel}
           </div>
           <div class="grid">
-            ${card('Receive Payment', html`<form method="post" action="/customers/${id}/payment">
-              <div class="grid">${field('Date', 'date', { type: 'date', value: todayPK(), required: true })}
-              ${field('Amount', 'amount', { type: 'number', step: '0.01', required: true, hint: `Outstanding ${money(balance)}` })}
-              ${selectField('Mode', 'mode', [['cash', 'Cash'], ['bank', 'Bank']], { selected: 'cash' })}
-              ${field('Reference', 'ref', { placeholder: 'Receipt / cheque no' })}</div>
-              <div class="formfoot"><button class="btn primary" type="submit">Post Receipt</button></div></form>`)}
-            ${card('Outstanding Aging', html`<table class="table"><tbody>
-              <tr><td>0 – 30 days</td><td class="num mono">${money(aging.current)}</td></tr>
-              <tr><td>31 – 60 days</td><td class="num mono">${money(aging.d30)}</td></tr>
-              <tr><td>61 – 90 days</td><td class="num mono">${money(aging.d60)}</td></tr>
-              <tr><td>91 – 180 days</td><td class="num mono">${money(aging.d90)}</td></tr>
-              <tr><td>Above 180 days</td><td class="num mono">${money(aging.old)}</td></tr>
-              <tr><td class="strong">Total</td><td class="num mono strong">${money(balance)}</td></tr></tbody></table>`, { tight: true })}
-            ${card('Payment History', html`<table class="table"><thead>${tableHead(['Date', ['Amount', 'num'], 'Mode', 'Ref'])}</thead>
-              <tbody>${payments.length ? payments.map((p) => html`<tr><td>${niceDate(p.date)}</td><td class="num mono">${money(p.amount)}</td><td>${p.mode}</td><td class="small muted">${p.ref || '-'}</td></tr>`) : emptyRow(4)}</tbody></table>`, { tight: true })}
+            ${receivePanel}
+            ${agingPanel}
+            ${paymentPanel}
           </div>
         </div>
-        ${card('Counter Sales History', html`<table class="table"><thead>${tableHead(['Invoice', 'Date', ['Total', 'num'], ['Paid', 'num'], ['Credit', 'num'], 'Mode'])}</thead>
-          <tbody>${sales.length ? sales.map((s) => html`<tr><td class="mono">${s.invoice_no}</td><td>${niceDate(s.date)}</td>
-            <td class="num mono">${money(s.total)}</td><td class="num mono">${money(s.paid)}</td><td class="num mono">${money(s.credit)}</td><td>${s.payment_mode}</td></tr>`) : emptyRow(6)}</tbody></table>`, { tight: true })}`,
+        ${salesPanel}`,
     }));
   });
 

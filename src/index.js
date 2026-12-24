@@ -33,6 +33,7 @@ app.use('*', async (c, next) => {
     return next();
   }
   if (path === '/styles.css' || path === '/favicon.ico') return next();
+  if (path === '/api/login' || path === '/api/logout') return next();
   if (path.startsWith('/api/')) {
     const user = await loadUser(c);
     if (!user) return c.json({ user: null }, 401);
@@ -48,7 +49,9 @@ app.use('*', async (c, next) => {
     const origin = c.req.header('origin');
     if (origin) {
       try {
-        if (new URL(origin).host !== url.host) return c.text('Cross-site request blocked.', 403);
+        const originHost = new URL(origin).host;
+        const allowed = [url.host, c.req.header('x-forwarded-host')].filter(Boolean);
+        if (!allowed.includes(originHost)) return c.text('Cross-site request blocked.', 403);
       } catch {
         return c.text('Bad origin.', 403);
       }

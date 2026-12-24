@@ -1,7 +1,7 @@
-import { html } from 'hono/html';
+import { html, raw } from 'hono/html';
 import { q, one, r2, todayPK, shiftDate } from '../db.js';
 import { num, money, amount, niceDate, customerAging } from '../lib.js';
-import { layout, card, stat, field, badge, tableHead, emptyRow } from '../ui.js';
+import { layout, card, stat, field, badge, tableHead, emptyRow, iconSvg } from '../ui.js';
 
 const TYPES = [
   ['summary', 'Daily Sales Summary'],
@@ -134,7 +134,7 @@ export async function reportData(env, type, from, to) {
       raw: rows,
       head: ['Account', 'Type', 'Amount'],
       rows: [...incomeRows.map((r) => [`${r.code} ${r.name}`, 'Income', amount(r.bal)]), ...rows.map((r) => [`${r.code} ${r.name}`, 'Expense', amount(r.bal)])],
-      build: (rows2) => html`${card('Profit & Loss by Account', html`<table class="table">
+      build: (rows2) => html`<table class="table">
         <thead>${tableHead(['Account', ['Amount', 'num']])}</thead>
         <tbody><tr><td colspan="2" class="strong">Income</td></tr>
           ${incomeRows.map((r) => html`<tr><td>${r.code} · ${r.name}</td><td class="num mono">${money(r.bal)}</td></tr>`)}
@@ -142,7 +142,7 @@ export async function reportData(env, type, from, to) {
           <tr><td colspan="2" class="strong">Expenses</td></tr>
           ${rows.map((r) => html`<tr><td>${r.code} · ${r.name}</td><td class="num mono">${money(r.bal)}</td></tr>`)}
           <tr><td class="strong">Total Expenses</td><td class="num mono strong">${money(expense)}</td></tr></tbody>
-        <tfoot><tr><td>Net Profit</td><td class="num mono">${money(income - expense)}</td></tr></tfoot></table>`, { tight: true })}`,
+        <tfoot><tr><td>Net Profit</td><td class="num mono">${money(income - expense)}</td></tr></tfoot></table>`,
     };
   }
 
@@ -192,22 +192,30 @@ export function reportRoutes(app) {
 
     const tabs = html`<div class="tabs">${TYPES.map(([k, l]) => html`<a href="/reports?type=${k}&from=${from}&to=${to}" class="${k === type ? 'on' : ''}">${l}</a>`)}</div>`;
 
+    const repIcon = { summary: 'reports', product: 'products', salesman: 'truck', customer: 'customers', stock: 'inventory', shortage: 'cash', expense: 'wallet' }[type] || 'reports';
+    const today = todayPK();
     return c.html(layout({
       user, active: '/reports', title: 'Reports & Analytics',
       subtitle: 'Sales, recovery, stock, expenses and profit reports',
       ok: c.req.query('ok'), err: c.req.query('err'),
-      actions: html`<a class="btn dark" href="/reports/export?type=${type}&from=${from}&to=${to}">Export Excel (CSV)</a>
-        <button class="btn primary" onclick="window.print()">Print / PDF</button>`.toString(),
-      children: html`<form method="get" action="/reports" class="filters no-print">
+      actions: html`<a class="btn dark" href="/reports/export?type=${type}&from=${from}&to=${to}">${raw(iconSvg('download'))} Export Excel (CSV)</a>
+        <button class="btn primary" onclick="window.print()">${raw(iconSvg('receipt'))} Print / PDF</button>`.toString(),
+      children: html`<form method="get" action="/reports" class="dp-bar no-print">
           <input type="hidden" name="type" value="${type}" />
-          <label class="field"><span>From</span><input type="date" name="from" value="${from}" /></label>
-          <label class="field"><span>To</span><input type="date" name="to" value="${to}" /></label>
-          <button class="btn dark" type="submit">Apply</button>
-          <a class="btn" href="/reports?type=${type}&from=${todayPK()}&to=${todayPK()}">Today</a>
-          <a class="btn" href="/reports?type=${type}&from=${todayPK().slice(0, 7)}-01&to=${todayPK()}">This Month</a>
+          <div class="dp-field">${raw(iconSvg('calendar'))}<input type="date" name="from" value="${from}" aria-label="From date" /></div>
+          <span class="dp-sep">→</span>
+          <div class="dp-field">${raw(iconSvg('calendar'))}<input type="date" name="to" value="${to}" aria-label="To date" /></div>
+          <button class="btn primary sm" type="submit">Apply</button>
+          <div class="dp-quick">
+            <a class="dp-chip ${from === today && to === today ? 'on' : ''}" href="/reports?type=${type}&from=${today}&to=${today}">Today</a>
+            <a class="dp-chip ${from === today.slice(0, 7) + '-01' && to === today ? 'on' : ''}" href="/reports?type=${type}&from=${today.slice(0, 7)}-01&to=${today}">This Month</a>
+          </div>
         </form>
         ${tabs}
-        ${card(label, data.build(data.raw || []), { tight: true })}
+        <section class="panel purchase-panel">
+          <div class="panel-heading"><div class="panel-icon">${raw(iconSvg(repIcon))}</div><div><h2>${label}</h2><p>Period: ${niceDate(from)} to ${niceDate(to)}</p></div></div>
+          <div class="table-wrap">${data.build(data.raw || [])}</div>
+        </section>
         <div class="help">Period: ${niceDate(from)} to ${niceDate(to)}. CSV opens in Excel. Print gives a clean PDF.</div>`,
     }));
   });

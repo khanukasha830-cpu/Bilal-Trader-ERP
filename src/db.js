@@ -1,4 +1,62 @@
+import { createClient } from '@libsql/client/web';
 import { hashPassword } from './crypto.js';
+
+let _turso = null;
+let _tursoKey = '';
+
+// D1-compatible adapter over Turso (libSQL) for Node hosts such as Vercel.
+function tursoDB(env) {
+  const pe = typeof process !== 'undefined' ? process.env : {};
+  const url = env?.TURSO_DATABASE_URL || pe.TURSO_DATABASE_URL || '';
+  const authToken = env?.TURSO_AUTH_TOKEN || pe.TURSO_AUTH_TOKEN || '';
+  if (!url) throw new Error('Database is not configured. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.');
+  const key = url + '|' + authToken;
+  if (!_turso || _tursoKey !== key) {
+    _turso = createClient({ url, authToken });
+    _tursoKey = key;
+  }
+  const client = _turso;
+  const toRows = (rs) => (rs.rows || []).map((r) => {
+    const o = {};
+    for (let i = 0; i < rs.columns.length; i++) o[rs.columns[i]] = r[i];
+    return o;
+  });
+  const exec = async (sql, args) => {
+    const rs = await client.execute({ sql, args });
+    return {
+      results: toRows(rs),
+      meta: { changes: Number(rs.rowsAffected || 0), last_row_id: Number(rs.lastInsertRowid || 0) },
+    };
+  };
+  const stmt = (sql, args = []) => ({
+    sql, args,
+    bind(...a) { return stmt(sql, a); },
+    async all() { const r = await exec(sql, args); return { success: true, results: r.results, meta: r.meta }; },
+    async first(col) {
+      const r = await exec(sql, args);
+      const row = r.results[0] || null;
+      if (!row) return null;
+      return col ? (row[col] ?? null) : row;
+    },
+    async run() { const r = await exec(sql, args); return { success: true, results: [], meta: r.meta }; },
+  });
+  return {
+    prepare(sql) { return stmt(sql, []); },
+    async batch(list) {
+      const out = await client.batch(list.map((s) => ({ sql: s.sql, args: s.args || [] })), 'write');
+      return out.map((rs) => ({
+        success: true,
+        results: rs.rows ? toRows(rs) : [],
+        meta: { changes: Number(rs.rowsAffected || 0), last_row_id: Number(rs.lastInsertRowid || 0) },
+      }));
+    },
+  };
+}
+
+export function getDB(env) {
+  if (env && env.DB) return env.DB;
+  return tursoDB(env);
+}
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -140,16 +198,16 @@ export function shiftDate(iso, days) {
 }
 
 export async function q(env, sql, ...args) {
-  const res = await env.DB.prepare(sql).bind(...args).all();
+  const res = await getDB(env).prepare(sql).bind(...args).all();
   return res.results || [];
 }
 
 export async function one(env, sql, ...args) {
-  return await env.DB.prepare(sql).bind(...args).first();
+  return await getDB(env).prepare(sql).bind(...args).first();
 }
 
 export async function run(env, sql, ...args) {
-  return await env.DB.prepare(sql).bind(...args).run();
+  return await getDB(env).prepare(sql).bind(...args).run();
 }
 
 export const forIn = (n) => Array.from({ length: n }, (_, i) => i);
@@ -162,15 +220,16 @@ export async function postJournal(env, { date, refType, refId, narration, lines,
   );
   const jid = jr.meta.last_row_id;
   const stmts = [];
+  const db = getDB(env);
   for (const l of lines) {
     if (!l.debit && !l.credit) continue;
     stmts.push(
-      env.DB.prepare(
+      db.prepare(
         'INSERT INTO journal_lines (journal_id, date, account_code, party_type, party_id, debit, credit) VALUES (?,?,?,?,?,?,?)'
       ).bind(jid, date, l.account, l.partyType || null, l.partyId || null, r2(l.debit || 0), r2(l.credit || 0))
     );
   }
-  if (stmts.length) await env.DB.batch(stmts);
+  if (stmts.length) await db.batch(stmts);
   return jid;
 }
 
@@ -220,7 +279,8 @@ export async function logAction(env, userId, username, action, detail) {
 
 export async function ensureSchema(env) {
   const statements = SCHEMA.split(';').map((s) => s.trim()).filter(Boolean);
-  await env.DB.batch(statements.map((s) => env.DB.prepare(s)));
+  const db = getDB(env);
+  await db.batch(statements.map((s) => db.prepare(s)));
   const row = await one(env, 'SELECT COUNT(*) AS n FROM users');
   if (!row || row.n === 0) await seed(env);
 }

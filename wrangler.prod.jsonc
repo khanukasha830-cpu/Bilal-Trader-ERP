@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bilal-trader-erp",
+  "main": "src/index.js",
+  "compatibility_date": "2025-06-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+  "placement": { "region": "aws:ap-southeast-1" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bilal-trader",
+      "database_id": "a51e8516-fbd1-4c0b-a406-e15cbc33a57e"
+    }
+  ]
+}

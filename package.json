@@ -8,10 +8,11 @@
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "hono": "^4.6.14"
   },
   "devDependencies": {
-    "wrangler": "^4.20.0",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "wrangler": "^4.20.0"
   }
 }

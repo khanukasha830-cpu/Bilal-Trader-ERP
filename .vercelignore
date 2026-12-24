@@ -1,0 +1,14 @@
+client
+node_modules
+.wrangler
+.git
+docs
+screens
+__pycache__
+*.png
+*.jpg
+*.log
+*.zip
+.dev.vars
+.env
+.env.local

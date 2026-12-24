@@ -25,6 +25,12 @@ export default function Issuance() {
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ height: 36, border: '1px solid #efdee1', borderRadius: 8, padding: '0 8px' }} />
         <button onClick={load} style={{ height: 36, padding: '0 14px', borderRadius: 8, border: 0, background: 'linear-gradient(135deg,#a9364d,#762039)', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Load</button>
       </div>
+      {data.asg && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', marginBottom: 16, background: '#faf5f6', border: '1px solid #efdee1', borderRadius: 10, fontSize: 13 }}>
+          <span>Salesman: <b>{data.asg.salesman_name || '-'}</b> · Route: <b>{data.asg.route_name || '-'}</b></span>
+          <span>Pending Closing Balance: <b style={{ color: Number(data.pendingClosingBalance) > 0 ? '#b91c1c' : 'inherit' }}>Rs {Number(data.pendingClosingBalance || 0).toLocaleString()}</b></span>
+        </div>
+      )}
       <div style={{ background: '#fff', border: '1px solid #efdee1', borderRadius: 12, overflow: 'auto', marginBottom: 16 }}>
         <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
           <thead style={{ background: '#f3dadd' }}><tr><th style={{ padding: 8 }}>SKU</th><th style={{ padding: 8 }}>Product</th><th style={{ padding: 8, textAlign: 'right' }}>Warehouse</th></tr></thead>

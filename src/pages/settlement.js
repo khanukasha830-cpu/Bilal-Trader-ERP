@@ -221,7 +221,7 @@ export function settlementRoutes(app) {
                 <td>${it.name}<div class="small muted">${it.sku}</div></td>
                 <td class="num mono">${amount(it.qty)}</td>
                 <td><input type="number" min="0" max="${it.qty}" step="1" value="0" name="faulty[${it.product_id}]" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:100%" /></td>
-              </tr>`).join('')}</tbody></table>`, { tight: true, hint: 'Defective bottles returned to company. Deducted from van stock; pending company replacement/claim.' })}
+              </tr>`)}</tbody></table>`, { tight: true, hint: 'Defective bottles returned to company. Deducted from van stock; pending company replacement/claim.' })}
             ${card('Party-Wise Credit Sales', html`<table class="table items"><thead>${tableHead(['Customer / Party', ['Credit Amount', 'num'], ''])}</thead>
               <tbody id="creditBody">${[0, 1].map((i) => creditRow(i))}</tbody></table>
               <div class="rowline" style="margin-top:8px"><button type="button" class="btn sm" onclick="addCreditRow()">+ Add Party Credit</button>

@@ -209,7 +209,7 @@ export async function reportData(env, type, from, to) {
           <button class="btn sm ${isClosed ? 'dark' : 'primary'}" type="submit">${isClosed ? 'Reopen' : 'Close Month'}</button>
         </form></td>
       </tr>`;
-    }).join('');
+    });
 
     // Baj fault pending summary
     const bajPending = await q(env, `SELECT v.number AS van_number, p.name AS product_name, COALESCE(SUM(sa.qty),0) AS pending_qty, COALESCE(SUM(sa.value),0) AS pending_value
@@ -242,11 +242,11 @@ export async function reportData(env, type, from, to) {
           const totalDue = r2(monthly.reduce((t, m) => t + num(m.leak_val) * 0.005, 0));
           const totalReceived = r2(monthly.reduce((t, m) => t + num(reconMap[m.month]?.comp_received || 0), 0));
           const profit = r2(totalReceived - totalDue);
-          return html`<div class="kv" style="margin-top:10px;max-width:420px">
-            <div><span>Total Leakage</span><b>${money(totalLeak)}</b></div>
-            <div><span>Total Comp Due (0.5%)</span><b>${money(totalDue)}</b></div>
-            <div><span>Total Comp Received</span><b>${money(totalReceived)}</b></div>
-            <div style="border-top:2px solid var(--ink);padding-top:6px"><span><b>Leakage Compensation Profit / (Loss)</b></span><b style="color:${profit >= 0 ? 'var(--green)' : 'var(--red)'}">${money(profit)}</b></div>
+          return html`<div style="margin-top:12px;max-width:480px;border:1px solid var(--line);border-radius:14px;background:#fffdfd;padding:12px 16px">
+            <div style="display:flex;justify-content:space-between;gap:16px;font-size:13px;padding:5px 0"><span style="color:var(--muted)">Total Leakage</span><b>${money(totalLeak)}</b></div>
+            <div style="display:flex;justify-content:space-between;gap:16px;font-size:13px;padding:5px 0"><span style="color:var(--muted)">Total Comp Due (0.5%)</span><b>${money(totalDue)}</b></div>
+            <div style="display:flex;justify-content:space-between;gap:16px;font-size:13px;padding:5px 0"><span style="color:var(--muted)">Total Comp Received</span><b>${money(totalReceived)}</b></div>
+            <div style="display:flex;justify-content:space-between;gap:16px;font-size:13px;padding:8px 0 2px;margin-top:4px;border-top:2px solid var(--ink)"><b>Leakage Compensation Profit / (Loss)</b><b style="color:${profit >= 0 ? 'var(--green)' : 'var(--red)'};white-space:nowrap">${money(profit)}</b></div>
           </div>`;
         })()}
         <h3 style="margin:18px 0 8px">Batch Fault Pending (Company Replacement)</h3>

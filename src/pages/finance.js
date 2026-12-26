@@ -538,8 +538,9 @@ export function financeRoutes(app) {
                 </form></td>
                 <td>${st.salary_paid !== null && st.salary_paid !== undefined ? badge(`Paid ${money(st.salary_paid)}`, 'ok') : html`<form method="post" action="/staff/salary" style="display:flex;gap:4px;align-items:center">
                   <input type="hidden" name="staff_id" value="${st.id}" /><input type="hidden" name="month" value="${month}" />
-                  <input type="number" step="0.01" min="0" name="shortfall_deducted" value="${Math.max(0, num(st.cash_shortfall))}" title="Shortfall deduction" style="width:76px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px" />
-                  <button class="btn sm primary" type="submit">Pay ${money(net)}</button>
+                  <input type="hidden" name="shortfall_deducted" value="${Math.max(0, num(st.cash_shortfall))}" />
+                  <input type="number" step="0.01" min="0" name="pay_amount" value="${net}" title="Amount to pay (Rs)" aria-label="Pay amount for ${st.name}" style="width:92px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px" />
+                  <button class="btn sm primary" type="submit">Pay</button>
                 </form>`}</td>
               </tr>`;
             }) : emptyRow(6, 'No staff added yet.')}</tbody>
@@ -630,16 +631,19 @@ export function financeRoutes(app) {
     if (dup) return backWith(c, '/staff', 'err', `Salary already paid for ${month}.`);
     const advRow = await one(c.env, 'SELECT COALESCE(SUM(amount),0) AS a FROM staff_advances WHERE staff_id = ? AND substr(date,1,7) = ?', sid, month);
     const advDed = r2(num(advRow?.a));
-    const shortDed = Math.max(0, r2(num(b.shortfall_deducted)));
+    const shortDed = st.salesman_id ? Math.max(0, r2(num(b.shortfall_deducted))) : 0;
     const base = r2(num(st.monthly_salary));
-    const netPaid = Math.max(0, r2(base - advDed - shortDed));
+    const hasPayAmt = b.pay_amount !== undefined && String(b.pay_amount).trim() !== '';
+    const netPaid = hasPayAmt ? Math.max(0, r2(num(b.pay_amount))) : Math.max(0, r2(base - advDed - shortDed));
     const id = (await run(c.env, 'INSERT INTO staff_salaries (month, staff_id, base_salary, advances_deducted, shortfall_deducted, net_paid, mode, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
       month, sid, base, advDed, shortDed, netPaid, 'cash', '', c.get('user').id, new Date().toISOString())).meta.last_row_id;
-    const lines = [{ account: '6050', debit: base }];
+    const expenseDebit = r2(netPaid + advDed + shortDed);
+    const lines = [];
+    if (expenseDebit > 0) lines.push({ account: '6050', debit: expenseDebit });
     if (netPaid > 0) lines.push({ account: '1000', credit: netPaid });
     if (advDed > 0) lines.push({ account: '1310', partyType: 'staff', partyId: sid, credit: advDed });
     if (shortDed > 0 && st.salesman_id) lines.push({ account: '1300', partyType: 'salesman', partyId: st.salesman_id, credit: shortDed });
-    await postJournal(c.env, { date: todayPK(), refType: 'staff_salary', refId: id, narration: `Salary ${st.name} (${month})`, lines, userId: c.get('user').id });
+    if (lines.length) await postJournal(c.env, { date: todayPK(), refType: 'staff_salary', refId: id, narration: `Salary ${st.name} (${month})`, lines, userId: c.get('user').id });
     return backWith(c, '/staff', 'ok', `Salary paid for ${st.name}: ${money(netPaid)}.`);
   });
 }

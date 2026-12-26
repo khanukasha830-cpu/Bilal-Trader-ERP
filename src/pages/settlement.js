@@ -206,7 +206,7 @@ export function settlementRoutes(app) {
               <thead>${tableHead(['Product', ['Issued Qty', 'num'], ['Rate', 'num'], 'Remaining / Return', ['Sold Qty', 'num'], ['Sold Value', 'num']])}</thead>
               <tbody>${stockRows}</tbody>
               <tfoot><tr><td colspan="3">Totals</td><td class="num" id="totRem">0</td><td class="num" id="totSold">0</td><td class="num" id="totSoldVal">Rs 0</td></tr></tfoot></table>`, { tight: true, hint: 'Enter evening remaining quantity. Sold stock is calculated automatically.' })}
-            ${card('Shezan Empty Bottles / Crates (Salesman Khata)', html`<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><span class="small muted">Counter Sale Empties (MT) added to pending:</span><input type="number" min="0" step="1" name="empty_counter" id="emptyCounter" value="0" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:90px" /></div>
+            ${card('Shezan Empty Bottles / Crates', html`<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><span class="small muted">Counter Sale Empties (MT) added to pending:</span><input type="number" min="0" step="1" name="empty_counter" id="emptyCounter" value="0" style="border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;width:90px" /></div>
               <table class="table items" id="emptyTable">
               <thead>${tableHead([['Issued Empties (incl. MT)', 'num'], 'Returned Empties', ['Missing Empties', 'num'], 'Charge Rate (Rs)', ['Salesman Charge', 'num']])}</thead>
               <tbody><tr>
@@ -581,7 +581,7 @@ export function settlementRoutes(app) {
             <td class="num mono">${amount(it.remaining_qty)}</td><td class="num mono">${amount(it.sold_qty)}</td>
             <td class="num mono">${amount(it.rate)}</td><td class="num mono">${amount(it.sold_value)}</td></tr>`) : emptyRow(6)}</tbody>
           <tfoot><tr><td colspan="5">Net Sales Value</td><td class="num mono">${money(s.sales_value)}</td></tr></tfoot></table>
-        ${num(s.empty_issued) > 0 || num(s.empty_missing) > 0 ? html`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin-top:10px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px"><span>Shezan Empties (Salesman Khata)</span><span class="mono">Issued: <b>${amount(s.empty_issued)}</b>${num(s.empty_counter) > 0 ? html` (incl. ${amount(s.empty_counter)} MT counter)` : ''} · Returned: <b>${amount(s.empty_returned)}</b> · Missing: <b style="color:${num(s.empty_missing) > 0 ? 'var(--red)' : 'inherit'}">${amount(s.empty_missing)}</b> · Charge: <b>${money(s.empty_charge)}</b></span></div>` : ''}
+        ${num(s.empty_issued) > 0 || num(s.empty_missing) > 0 ? html`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin-top:10px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px"><span>Shezan Empties</span><span class="mono">Issued: <b>${amount(s.empty_issued)}</b>${num(s.empty_counter) > 0 ? html` (incl. ${amount(s.empty_counter)} MT counter)` : ''} · Returned: <b>${amount(s.empty_returned)}</b> · Missing: <b style="color:${num(s.empty_missing) > 0 ? 'var(--red)' : 'inherit'}">${amount(s.empty_missing)}</b> · Charge: <b>${money(s.empty_charge)}</b></span></div>` : ''}
 
         <div class="grid g2" style="margin-top:16px">
           <div>

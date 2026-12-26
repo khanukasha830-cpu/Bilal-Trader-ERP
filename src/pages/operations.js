@@ -243,7 +243,7 @@ export function operationRoutes(app) {
           <tbody>${items.map((it, i) => html`<tr><td>${i + 1}</td><td>${it.name}</td><td class="mono small">${it.sku}</td>
             <td class="num mono">${amount(it.qty)}</td><td class="num mono">${amount(it.rate)}</td><td class="num mono">${amount(it.value)}</td></tr>`)}</tbody>
           <tfoot><tr><td colspan="3">Total</td><td class="num mono">${amount(iss.total_qty)}</td><td></td><td class="num mono">${money(iss.total_value)}</td></tr></tfoot></table>
-        ${num(iss.empty_issued) > 0 ? html`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin-top:10px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px"><span>Shezan Empty Bottles / Crates Issued (Salesman Khata)</span><b class="mono">${amount(iss.empty_issued)}</b></div>` : ''}
+        ${num(iss.empty_issued) > 0 ? html`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;margin-top:10px;background:#faf5f6;border:1px solid #efdee1;border-radius:8px;font-size:13px"><span>Shezan Empty Bottles / Crates Issued</span><b class="mono">${amount(iss.empty_issued)}</b></div>` : ''}
         <div class="small muted" style="margin-top:10px">Stock is transferred from the warehouse to the van at cost. Sales value above is at selling rate.</div>
         <div class="signrow"><div>Salesman Signature</div><div>Store Keeper</div><div>Manager</div></div>
       </div>`,
@@ -418,7 +418,7 @@ export function operationRoutes(app) {
           if(cu && cu.disc > 0){ document.querySelectorAll('#posBody .din').forEach(function(i){ i.value = cu.disc; }); }
           recalcPos();
         });
-        recalcPos();
+        window.addEventListener('DOMContentLoaded', recalcPos);
         </script>`,
     }));
   });

@@ -42,9 +42,9 @@ export function masterRoutes(app) {
     const showForm = c.req.query('new') === '1' || !!editId;
     const editing = editId ? await one(c.env, 'SELECT * FROM products WHERE id = ?', editId) : null;
     const all = await loadProducts(c.env);
-    const search = String(c.req.query.q || '').trim();
-    const cat = String(c.req.query.cat || '').trim();
-    const status = String(c.req.query.status || '').trim();
+    const search = String(c.req.query('q') || '').trim();
+    const cat = String(c.req.query('cat') || '').trim();
+    const status = String(c.req.query('status') || '').trim();
     const products = filterProducts(all, { search, cat, status });
     const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort();
     const activeCount = all.filter((p) => p.active).length;
@@ -132,9 +132,9 @@ export function masterRoutes(app) {
   app.get('/products/export', async (c) => {
     const all = await loadProducts(c.env);
     const rows = filterProducts(all, {
-      search: String(c.req.query.q || '').trim(),
-      cat: String(c.req.query.cat || '').trim(),
-      status: String(c.req.query.status || '').trim(),
+      search: String(c.req.query('q') || '').trim(),
+      cat: String(c.req.query('cat') || '').trim(),
+      status: String(c.req.query('status') || '').trim(),
     });
     const cell = (v) => `"${String(v ?? '').replaceAll('"', '""')}"`;
     const lines = [['SKU', 'Product', 'Category', 'Pack Size', 'Purchase Rate', 'Selling Rate', 'Pet Rate', 'Warehouse', 'Van Stock', 'Status'].map(cell).join(',')];
@@ -145,6 +145,12 @@ export function masterRoutes(app) {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="products-${todayPK()}.csv"`,
     });
+  });
+
+  app.get('/products/:id', async (c) => {
+    const id = num(c.req.param('id'));
+    if (!id) return c.redirect('/products');
+    return c.redirect(`/products?edit=${id}`);
   });
 
   app.post('/products', async (c) => {
@@ -784,8 +790,13 @@ export function masterRoutes(app) {
     if (!cu) return c.notFound();
     const balance = await partyBalance(c.env, '1100', 'customer', id);
     const aging = await customerAging(c.env, id);
-    const ledger = await q(c.env, `SELECT jl.*, j.ref_type, j.narration FROM journal_lines jl JOIN journal j ON j.id = jl.journal_id
-      WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=? ORDER BY jl.date DESC, jl.id DESC LIMIT 200`, id);
+    const ledgerRaw = await q(c.env, `SELECT jl.*, j.ref_type, j.ref_id, j.narration FROM journal_lines jl JOIN journal j ON j.id = jl.journal_id
+      WHERE jl.account_code='1100' AND jl.party_type='customer' AND jl.party_id=? ORDER BY jl.date ASC, jl.id ASC LIMIT 200`, id);
+    let runBal = 0;
+    const ledger = ledgerRaw.map((l) => {
+      runBal = r2(runBal + num(l.debit) - num(l.credit));
+      return { ...l, running_balance: runBal };
+    }).reverse();
     const sales = await q(c.env, 'SELECT * FROM sales WHERE customer_id = ? ORDER BY date DESC, id DESC LIMIT 20', id);
     const payments = await q(c.env, 'SELECT * FROM payments WHERE customer_id = ? ORDER BY date DESC, id DESC LIMIT 20', id);
     const settlements = await q(c.env, `SELECT s.*, v.number FROM settlement_credits sc JOIN settlements s ON s.id = sc.settlement_id
@@ -797,9 +808,9 @@ export function masterRoutes(app) {
       <div class="panel-heading"><div class="panel-icon">${raw(iconSvg('accounts'))}</div><div><h2>Party Ledger</h2><p>All debit and credit entries</p></div></div>
       <div class="table-wrap"><table class="table"><thead>${tableHead(['Date', 'Particulars', 'Reference', ['Debit', 'num'], ['Credit', 'num'], ['Balance', 'num']])}</thead>
         <tbody>${ledger.length ? ledger.map((l) => html`<tr><td>${niceDate(l.date)}</td><td>${l.narration || l.ref_type}</td>
-          <td class="small muted">${l.ref_type}${l.ref_type === 'settlement' ? ' #' + l.ref_type : ''}</td>
+          <td class="small muted">${l.ref_type}${l.ref_id ? ' #' + l.ref_id : ''}</td>
           <td class="num mono">${l.debit ? amount(l.debit) : '-'}</td><td class="num mono">${l.credit ? amount(l.credit) : '-'}</td>
-          <td class="num mono">${amount(l.debit - l.credit)}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('accounts'))}<b>No records found.</b><span>Ledger entries will appear here after sales or receipts.</span></div></td></tr>`}</tbody></table></div>
+          <td class="num mono">${amount(l.running_balance)}</td></tr>`) : html`<tr><td colspan="6"><div class="empty-state">${raw(iconSvg('accounts'))}<b>No records found.</b><span>Ledger entries will appear here after sales or receipts.</span></div></td></tr>`}</tbody></table></div>
     </section>`;
 
     const settlementPanel = html`<section class="panel purchase-panel">

@@ -36,7 +36,7 @@ export function adminRoutes(app) {
       <td class="no-print">${u.username === 'admin' ? html`<span class="small muted">Protected</span>` : html`
         <form method="post" action="/admin/users/${u.id}/toggle" style="display:inline"><button class="btn sm" type="submit">${u.active ? 'Disable' : 'Enable'}</button></form>
         <form method="post" action="/admin/users/${u.id}/password" class="rowline" style="display:inline-flex;gap:4px">
-          <input type="password" name="password" placeholder="New password" minlength="6" required style="border:1px solid #cbd5e1;border-radius:6px;padding:4px 7px;font-size:11.5px;width:120px" />
+          <input type="password" name="password" autocomplete="new-password" aria-label="New password for ${u.username}" placeholder="New password" minlength="6" required style="border:1px solid #cbd5e1;border-radius:6px;padding:4px 7px;font-size:11.5px;width:120px" />
           <button class="btn sm" type="submit">Reset</button></form>`}</td></tr>`);
 
     const logRows = logs.map((l) => html`<tr><td class="small muted">${new Date(l.created_at).toLocaleString('en-GB', { timeZone: 'Asia/Karachi' })}</td>

@@ -103,7 +103,7 @@ export function coreRoutes(app) {
       user, active: '/', title: 'Search',
       subtitle: term ? `Results for "${term}"` : 'Search products, customers, vans and salesmen.',
       children: term ? html`<div class="grid">
-        ${products.length ? sec(`Products (${products.length})`, products.map((p) => item(`/products/${p.id}`, p.name, p.sku))) : ''}
+        ${products.length ? sec(`Products (${products.length})`, products.map((p) => item(`/products?edit=${p.id}`, p.name, p.sku))) : ''}
         ${customers.length ? sec(`Customers (${customers.length})`, customers.map((cu) => item(`/customers/${cu.id}`, cu.name, cu.code || cu.shop_name || ''))) : ''}
         ${vans.length ? sec(`Vans (${vans.length})`, vans.map((v) => item('/vans', v.number, v.model || ''))) : ''}
         ${salesmen.length ? sec(`Salesmen (${salesmen.length})`, salesmen.map((sm) => item('/vans', sm.name, 'Salesman'))) : ''}
@@ -224,7 +224,7 @@ export function coreRoutes(app) {
 
     const overdue = await overdueBills(c.env);
     const overdueTable = html`<table class="table"><thead>${tableHead(['Bill Date', 'Due Date', 'Status', 'Customer', 'Bill', ['Outstanding', 'num'], ''])}</thead>
-      <tbody>${overdue.rows.length ? overdue.rows.map((b) => html`<tr><td>${niceDate(b.date)}</td>
+      <tbody>${overdue.rows.length ? overdue.rows.slice(0, 4).map((b) => html`<tr><td>${niceDate(b.date)}</td>
         <td>${niceDate(b.dueDate)}</td><td>${badge(`Not received · ${b.daysLate} day(s) late`, 'bad')}</td>
         <td><a href="/customers/${b.customerId}"><b>${b.name}</b></a>${b.code ? html`<div class="small muted">${b.code}</div>` : ''}</td>
         <td class="mono small">${b.label}</td><td class="num mono" style="color:var(--red)">${money(b.amount)}</td>
@@ -240,7 +240,7 @@ export function coreRoutes(app) {
     const wf = steps.map(([href, ic, t, s], i) => html`${i ? html`<div class="wf-arrow">${raw(iconSvg('chevronRight'))}</div>` : ''}<a class="wf-step" href="${href}"><div class="wf-ic">${raw(iconSvg(ic))}</div><div><b>${t}</b><span>${s}</span></div></a>`);
 
     const recentTable = html`<table class="table"><thead>${tableHead(['Date', 'Van', 'Salesman', ['Sales', 'num'], ['Cash', 'num'], ['Closing', 'num'], 'Status', 'Action'])}</thead>
-      <tbody>${recent.length ? recent.map((s) => html`<tr><td>${niceDate(s.date)}</td><td><b>${s.number}</b></td><td>${s.salesman || '-'}</td>
+      <tbody>${recent.length ? recent.slice(0, 4).map((s) => html`<tr><td>${niceDate(s.date)}</td><td><b>${s.number}</b></td><td>${s.salesman || '-'}</td>
         <td class="num mono">${money(s.sales_value)}</td><td class="num mono">${money(s.cash_sales)}</td><td class="num mono">${money(s.closing_balance)}</td>
         <td>${s.status === 'posted' ? badge('Posted', 'ok round') : s.status === 'void' ? badge('Void', 'bad round') : badge('Draft', 'warn round')}</td><td><a class="btn sm" href="/settlement/${s.id}">${raw(iconSvg('eye'))} View</a></td></tr>`) : html`<tr><td colspan="8"><div class="empty-state">${raw(iconSvg('truck'))}<b>No records found.</b><span>Van settlements in this range will appear here.</span></div></td></tr>`}</tbody></table>`;
 
@@ -332,11 +332,17 @@ export function coreRoutes(app) {
         <div class="grid g23" style="margin-top:19px">
           <div class="stack">
             <section class="panel purchase-panel">
-              ${pHead('recovery', 'Overdue Bills', overdue.count ? `Due date passed, not received · ${overdue.count} bill(s) · ${money(overdue.total)} pending` : 'Due date passed, not received · No bill is past its due date')}
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+                ${pHead('recovery', 'Overdue Bills', overdue.count ? `Due date passed, not received · ${overdue.count} bill(s) · ${money(overdue.total)} pending` : 'Due date passed, not received · No bill is past its due date')}
+                <a class="btn sm" href="/recovery">View All &rarr;</a>
+              </div>
               <div class="table-wrap">${overdueTable}</div>
             </section>
             <section class="panel purchase-panel">
-              ${pHead('truck', 'Recent Van Settlements', `${recent.length} in range`)}
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+                ${pHead('truck', 'Recent Van Settlements', `${recent.length} in range`)}
+                <a class="btn sm" href="/settlement">View All &rarr;</a>
+              </div>
               <div class="table-wrap">${recentTable}</div>
             </section>
             <section class="panel">

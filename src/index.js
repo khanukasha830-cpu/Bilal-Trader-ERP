@@ -22,6 +22,7 @@ app.use('*', async (c, next) => {
 });
 
 app.get('/styles.css', (c) => c.body(CSS, 200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }));
+app.get('/favicon.ico', (c) => c.body('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#8e1f38"/><text x="16" y="21" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff" font-family="sans-serif">BT</text></svg>', 200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' }));
 
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);

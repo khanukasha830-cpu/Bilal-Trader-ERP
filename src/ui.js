@@ -276,10 +276,10 @@ table.items td{padding:5px 6px}
 @media (max-width:560px){.topsearch{display:none}.search{display:none}.wf-arrow{display:none}}
 @media print{
  body{background:#fff;font-size:12px}
- .sidebar,.topbar,.no-print,.msg,.tabs,.stepbar{display:none!important}
+ .sidebar,.topbar,.no-print,.msg,.tabs,.stepbar,body:has(.sheet) .page-head{display:none!important}
  .main{margin:0}
  .content{padding:0;max-width:none}
- .sheet{border:0;padding:0;max-width:none;border-radius:0}
+ .sheet{border:0;padding:0;max-width:none;border-radius:0;box-shadow:none!important}
  .app{display:block}
 }
 /* Soft abstract background waves */
@@ -387,8 +387,8 @@ select.control{appearance:none;-webkit-appearance:none;padding-right:34px;backgr
 .dir-head .catbar .btn:hover,.dir-head .catbar .btn.sm:hover{background:linear-gradient(135deg,#a9364d,#762039);color:#fff}
 .dir-head .catbar .btn svg{width:15px;height:15px}
 .codepill{display:inline-block;font-size:11.5px;font-weight:700;color:#6b5862;background:#f7eaed;border:1px solid #f0dfe2;border-radius:7px;padding:3px 9px;font-variant-numeric:tabular-nums}
-.panel .btn.sm{border-radius:10px;border-color:#f0dfe2;color:var(--red);background:#fffdfd}
-.panel .btn.sm:hover{background:var(--red-soft)}
+.panel .btn.sm:not(.primary):not(.dark){border-radius:10px;border-color:#f0dfe2;color:var(--red);background:#fffdfd}
+.panel .btn.sm:not(.primary):not(.dark):hover{background:var(--red-soft);color:var(--red)}
 .panel .btn.sm svg{width:14px;height:14px}
 /* Sidebar brand */
 .sidebar .brand{position:relative;height:92px;padding:0 18px;gap:12px;border-bottom:1px solid rgba(255,255,255,.09);overflow:hidden;background:linear-gradient(135deg,rgba(255,255,255,.055),rgba(255,255,255,0) 62%)}
@@ -434,8 +434,9 @@ select.control{appearance:none;-webkit-appearance:none;padding-right:34px;backgr
 .btn.dark{background:linear-gradient(135deg,#a9364d,#762039);border-color:transparent;color:#fff;border-radius:11px;box-shadow:0 8px 18px #8d263c2b}
 .btn.dark:hover{background:linear-gradient(135deg,#a9364d,#762039);box-shadow:0 11px 22px #8d263c3b;transform:translateY(-1px)}
 .btn.sm{padding:6px 12px;font-size:12px;border-radius:9px;border-color:#f0dfe2;background:#fffdfd;color:var(--red);font-weight:600}
-.btn.sm:hover{background:var(--red-soft)}
-.btn.primary.sm{background:linear-gradient(135deg,#a9364d,#762039);border-color:transparent;color:#fff}
+.btn.sm:not(.primary):not(.dark):hover{background:var(--red-soft);color:var(--red)}
+.btn.primary.sm,.panel .btn.primary.sm{background:linear-gradient(135deg,#a9364d,#762039);border-color:transparent;color:#fff}
+.btn.primary.sm:hover,.panel .btn.primary.sm:hover{background:linear-gradient(135deg,#8e253d,#5e162b);color:#fff}
 .btn.link{background:none;border:0;color:var(--red);padding:0;box-shadow:none}
 .btn.link:hover{background:none}
 .field input,.field select,.field textarea{border:1px solid #ead9dd;border-radius:10px;padding:9px 12px;font-size:13px;background:#fffdfd;color:#4d3e47}
@@ -688,6 +689,62 @@ function fmt(n){ return (Math.round(n*100)/100).toLocaleString('en-US',{maximumF
   burger.addEventListener('click', function(){ sidebar.classList.contains('open') ? close() : open(); });
   backdrop.addEventListener('click', close);
   sidebar.querySelectorAll('a').forEach(function(a){ a.addEventListener('click', close); });
+})();
+(function(){
+  function initTablePagination(){
+    var PAGE_SIZE = 10;
+    document.querySelectorAll('table.table').forEach(function(tbl){
+      if(tbl.classList.contains('items') || tbl.closest('#issForm, #posForm, #settleForm')) return;
+      var tbody = tbl.querySelector('tbody');
+      if(!tbody) return;
+      var rows = Array.from(tbody.querySelectorAll('tr')).filter(function(tr){ return !tr.querySelector('td.empty, .empty-state'); });
+      if(rows.length <= PAGE_SIZE) return;
+      var page = 1;
+      var totalPages = Math.ceil(rows.length / PAGE_SIZE);
+      var wrap = tbl.closest('.table-wrap') || tbl;
+      var bar = document.createElement('div');
+      bar.className = 'pg-bar no-print';
+      bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid #f0e2e4;font-size:12.5px;color:#786a73;flex-wrap:wrap';
+      var info = document.createElement('span');
+      var btns = document.createElement('div');
+      btns.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+      bar.appendChild(info);
+      bar.appendChild(btns);
+      wrap.parentNode.insertBefore(bar, wrap.nextSibling);
+      var sib = bar.nextElementSibling;
+      if(sib && sib.classList && sib.classList.contains('catfoot')) sib.style.display = 'none';
+      function mkBtn(label, targetPage, active, disabled){
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.disabled = !!disabled;
+        b.className = active ? 'btn sm primary' : 'btn sm';
+        b.style.minWidth = '32px';
+        b.style.justifyContent = 'center';
+        if(disabled) b.style.opacity = '0.45';
+        b.addEventListener('click', function(){ page = targetPage; render(); });
+        return b;
+      }
+      function render(){
+        var start = (page - 1) * PAGE_SIZE;
+        var end = Math.min(start + PAGE_SIZE, rows.length);
+        rows.forEach(function(tr, idx){ tr.style.display = (idx >= start && idx < end) ? '' : 'none'; });
+        info.textContent = 'Showing ' + (start + 1) + '–' + end + ' of ' + rows.length;
+        btns.innerHTML = '';
+        btns.appendChild(mkBtn('Prev', Math.max(1, page - 1), false, page === 1));
+        for(var p = 1; p <= totalPages; p++){
+          if(totalPages > 7 && p !== 1 && p !== totalPages && Math.abs(p - page) > 1){
+            if(p === 2 || p === totalPages - 1){ var dot = document.createElement('span'); dot.textContent = '…'; btns.appendChild(dot); }
+            continue;
+          }
+          btns.appendChild(mkBtn(String(p), p, p === page, false));
+        }
+        btns.appendChild(mkBtn('Next', Math.min(totalPages, page + 1), false, page === totalPages));
+      }
+      render();
+    });
+  }
+  window.addEventListener('DOMContentLoaded', initTablePagination);
 })();
 </script>
 </body></html>`;
